@@ -97,7 +97,7 @@ pub trait MicDriver: Send {
 ```
 
 - **Connection to RTSP:** The audio thread writes finished samples into the library's input, for example for `/mic0`. This input is proposed in the [RTSP server plan](https://claude.ai/artifact/MLGGmQmf3wAZDWc2RZXVfc).
-- **Full resolution:** Filter and amplify first, then reduce to 16 bits. `esp-rtsp-rs` does it the other way round, which loses quiet birds.
+- **Full resolution:** Filter and amplify first, then reduce to 16 bits. `esp-rtsp-rs` does it the other way round, which loses quiet sounds.
 - **Sample rate:** configurable per microphone, 48 kHz by default. The chip supplies the microphone clock directly, so version 1 needs no resampler. Two microphones on the same I²S unit share the clock and therefore the rate. When the rate changes, the stream restarts briefly and listeners reconnect.
 - **Computing load:** C5 and C6 have no floating-point unit. The filters use integer math there.
 
@@ -211,7 +211,7 @@ Most tests run without a board. Real hardware is still needed for Wi-Fi, continu
 | Real chip | Wi-Fi, sound, 24-hour run, final RAM figures | Before every release |
 
 - **Emulator:** According to its documentation, [Espressif's esp-emu](https://github.com/espressif/esp-emulator) supports all four chips including Wi-Fi, also the S3. The 5 GHz band is missing for the C5.
-- **Microphone in the emulator:** According to the [release notes](https://github.com/espressif/esp-emulator/releases), a WAV file can replace the I²S microphone. The project documentation even lists a virtual INMP441. This allows automatic tests of the whole path from bird call to RTSP stream.
+- **Microphone in the emulator:** According to the [release notes](https://github.com/espressif/esp-emulator/releases), a WAV file can replace the I²S microphone. The project documentation even lists a virtual INMP441. This allows automatic tests of the whole path from microphone to RTSP stream.
 - **Limitation:** Throughput and timing are not meaningful there.
 - **Still open:** The emulator has not been tried with this firmware.
 
@@ -242,5 +242,4 @@ Each milestone ends with something you can try out.
 
 ## Open questions
 
-- [ ] Which BirdNET version will be listening? [Version 2.4 works with 48 kHz, version 3.0 with 32 kHz](https://github.com/birdnet-team/BirdNET-Analyzer/blob/main/docs/models.rst). Without an answer, the default stays at 48 kHz.
 - [ ] Which boards are available, with how much PSRAM and which pins? The first board files are based on this.
