@@ -750,7 +750,7 @@ dependencies = [
 
 [[package]]
 name = "espear-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "log",
  "pbkdf2",
@@ -760,7 +760,7 @@ dependencies = [
 
 [[package]]
 name = "espear-firmware"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "embuild",
@@ -2056,7 +2056,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "clap",
