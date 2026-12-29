@@ -58,7 +58,22 @@ New value, input is hidden:
 
 The device stores this and connects on its own after every restart. `help` shows all commands, `show` all settings.
 
-`mic level` shows whether the microphone works. For an INMP441, connect SCK, WS and SD to the pins that `mic list` shows, VDD to 3.3 V, and L/R to GND for the left channel or to 3.3 V for the right one. An open L/R pin causes gaps.
+### Connecting the microphone
+
+One INMP441, on these GPIOs:
+
+| INMP441 | ESP32 | ESP32-S3 | ESP32-C5 | ESP32-C6 |
+| --- | --- | --- | --- | --- |
+| SCK (bit clock) | 26 | 4 | 8 | 18 |
+| WS (word select) | 25 | 5 | 9 | 19 |
+| SD (data) | 33 | 6 | 10 | 20 |
+| VDD | 3.3 V | 3.3 V | 3.3 V | 3.3 V |
+| GND | GND | GND | GND | GND |
+| L/R | GND | GND | GND | GND |
+
+- **Other pins:** Change `bclk`, `ws` and `data` in the file of your board under `boards/`, then build and flash again. `mic list` shows the pins in use.
+- **L/R:** GND selects the left channel, which the board files expect. An open L/R pin causes gaps.
+- **Test:** `mic level` shows whether the microphone works.
 
 ### Listening
 
