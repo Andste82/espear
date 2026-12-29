@@ -255,7 +255,8 @@ Each milestone ends with something you can try out.
 4. **RTSP:** VLC and ffmpeg play `/mic0`, also with two listeners at once and with a password. This requires the first version of the RTSP library.
     - Tested on a classic ESP32 on 2026-12-29 with ffmpeg over TCP: two listeners without lost packets, a third one is refused, wrong passwords are refused, and the stream works again after an interrupted Wi-Fi. At least 111 KB of RAM stay free with two listeners, still without the web server.
     - UDP tested on C5 and C6 on 2026-12-29 with the test tone: VLC on Windows records it without gaps, and one or two listeners on the C5 lose nothing.
-    - Open: with two UDP listeners, the C6 loses about 10 packets per listener at once in some runs (2 of 4 runs of 20 seconds). Its own counter shows the same number, so they are lost in the device. The cause is not known yet.
+    - With two UDP listeners, the C6 lost 69 packets in one minute. About every 30 seconds its Wi-Fi hardly accepts packets for about 0.3 seconds, and the RTSP library dropped them at once. Since it sends them again, 22 were lost in about 7 minutes, and none in 2 minutes with `audio.buffer` at 400 ms.
+    - Open: why the C6 pauses every 30 seconds, and whether this also causes the losses over TCP.
 5. **Web server:** Status, settings and login in the browser.
     - Done on 2026-12-29, tested in Chromium with a classic ESP32. With two RTSP listeners and an open page, at least 84 KB of RAM stay free and no packet is lost.
 6. **Live audio and waterfall:** Listen and watch in the browser while RTSP keeps running.

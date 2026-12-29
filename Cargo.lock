@@ -1324,7 +1324,7 @@ dependencies = [
 [[package]]
 name = "rtsp-server-rs"
 version = "0.1.0"
-source = "git+https://github.com/Andste82/rtsp-server-rs?rev=037537456bf4612bcd3593fbfe9b795626c3e725#037537456bf4612bcd3593fbfe9b795626c3e725"
+source = "git+https://github.com/Andste82/rtsp-server-rs?rev=86197e9a36bc26ae3cc5f0314eb4493be8112180#86197e9a36bc26ae3cc5f0314eb4493be8112180"
 dependencies = [
  "log",
  "md-5",
