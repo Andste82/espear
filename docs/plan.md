@@ -1,0 +1,245 @@
+# ESPear: plan for the ESP32 microphone firmware
+
+As of 2026-12-29
+
+## Summary
+
+ESPear is a Rust firmware that turns an ESP32, S3, C5 or C6 into a Wi-Fi microphone with an RTSP stream, a UART console and a web interface. By a first estimate it also fits the classic ESP32 without PSRAM, with one microphone. This has not been measured yet.
+
+The main decisions:
+
+- **Base:** Rust with `std` on ESP-IDF, as before. The RTSP server is a separate library.
+- **One microphone, many listeners:** One thread reads the microphone exactly once and passes the audio to RTSP and the web server.
+- **Waterfall in the browser:** The browser computes the spectrum from the live audio. This costs the chip no extra RAM.
+- **One list for all settings:** Console and web server use the same list. A new setting appears in both automatically.
+- **Measure RAM first:** Milestone 1 checks the tightest chip before any features are built.
+- **Repo:** ESPear has its [own private repo](https://github.com/Andste82/espear). Parts of the filters, the Wi-Fi code and the INMP441 driver come from `esp-rtsp-rs`.
+
+## Chips and build
+
+Chip and PSRAM are chosen before building. Most other settings can be changed at runtime.
+
+| Chip | Processor | Internal RAM | PSRAM | I²S units |
+| --- | --- | --- | --- | --- |
+| ESP32 (classic) | Xtensa, 2 cores | [520 KB, of which 320 KB for data](https://docs.espressif.com/projects/esp-idf/en/v5.5/esp32/api-guides/memory-types.html) | optional, [4 MB directly usable](https://docs.espressif.com/projects/esp-faq/en/latest/software-framework/storage/psram.html) | [2](https://docs.espressif.com/projects/esp-idf/en/v5.5.7/esp32/api-reference/peripherals/i2s.html) |
+| ESP32-S3 | Xtensa, 2 cores | [512 KB](https://products.espressif.com/api/user/file/Espressif_SoC_Product_Portfolio.pdf) | optional, [up to 32 MB addressable](https://docs.espressif.com/projects/esp-idf/en/v5.3.6/esp32s3/api-guides/external-ram.html) | 2 |
+| ESP32-C5 | RISC-V, 1 core | [384 KB](https://documentation.espressif.com/esp32-c5_datasheet_en.html) | optional | 1 |
+| ESP32-C6 | RISC-V, 1 core | 512 KB | [not possible](https://docs.espressif.com/projects/esp-faq/en/latest/software-framework/storage/psram.html) | 1 |
+
+### Choosing the hardware
+
+One file per board defines everything that belongs to the circuit board:
+
+```toml
+# boards/my-s3.toml
+chip   = "esp32s3"   # esp32 | esp32s3 | esp32c5 | esp32c6
+flash  = "8MB"
+psram  = "8MB"       # "none" or a size
+psram_mode = "octal" # quad | octal
+
+[[mic]]
+name = "mic0"
+type = "inmp441"
+bclk = 4
+ws   = 5
+data = 6
+```
+
+One command builds, one flashes. Both should work the same on Windows and Linux:
+
+```text
+cargo xtask build --board my-s3
+cargo xtask flash --board my-s3 --port COM5
+```
+
+- **What the command does:** It selects the Rust toolchain, target and ESP-IDF settings for the chip. Xtensa chips need their own Rust toolchain, which `espup` installs.
+- **Check at build time:** Impossible combinations such as C6 with PSRAM stop with a clear message.
+- **Check at startup:** The firmware compares the PSRAM it finds with the board file and warns if they differ.
+- **Ready-made profiles:** one per chip. Your own boards are additional files.
+- **Pinned versions:** Rust, ESP-IDF and all packages are pinned. `esp-rtsp-rs` follows moving development versions, and its CI is failing.
+- **Starting point:** [`esp-idf-svc` 0.54.2](https://crates.io/crates/esp-idf-svc) and `esp-idf-hal` 0.48.0 with ESP-IDF 6.0.x. Milestone 1 has to confirm this combination on all four chips.
+
+## Architecture
+
+The microphone is read in only one place. If the Wi-Fi stalls, at most the affected listener loses audio while recording continues.
+
+```mermaid
+flowchart LR
+    mics["Microphones<br/>INMP441 and others over I²S"] --> audio["Audio thread<br/>reads exactly once, filters and amplifies,<br/>converts to 16 bits"]
+    audio --> rtsp["RTSP server (library)<br/>buffers, packets and clients, for example /mic0"]
+    audio --> web["Web server<br/>live audio over WebSocket,<br/>interface, status, changing settings"]
+    web --> browser["Browser<br/>plays the audio,<br/>computes spectrum and waterfall"]
+    console["Console<br/>UART0, for example with PuTTY"] --> settings["Settings<br/>one list for all, stored in flash"]
+    web --> settings
+    settings --> audio
+```
+
+The project has four parts:
+
+| Part | Contents | Testable on a PC |
+| --- | --- | --- |
+| `core` | Settings, commands, filters, audio distribution | Yes |
+| `firmware` | I²S, Wi-Fi, UART, web server, startup | In the emulator |
+| `web` | HTML and JavaScript interface, compressed in flash | Yes, in a browser |
+| `xtask` | Building, flashing, checking board files | Yes |
+
+### Microphones
+
+A new microphone only needs a small driver. Filters, levels, RTSP and the web server then work without further changes.
+
+```rust
+pub trait MicDriver: Send {
+    /// Sample rate and number of channels
+    fn format(&self) -> MicFormat;
+    /// Waits for samples, full resolution, interleaved channels
+    fn read(&mut self, buf: &mut [i32]) -> Result<usize, MicError>;
+}
+```
+
+- **Connection to RTSP:** The audio thread writes finished samples into the library's input, for example for `/mic0`. This input is proposed in the [RTSP server plan](https://claude.ai/artifact/MLGGmQmf3wAZDWc2RZXVfc).
+- **Full resolution:** Filter and amplify first, then reduce to 16 bits. `esp-rtsp-rs` does it the other way round, which loses quiet sounds.
+- **Sample rate:** configurable per microphone, 48 kHz by default. The chip supplies the microphone clock directly, so version 1 needs no resampler. Two microphones on the same I²S unit share the clock and therefore the rate. When the rate changes, the stream restarts briefly and listeners reconnect.
+- **Computing load:** C5 and C6 have no floating-point unit. The filters use integer math there.
+
+| Microphone type | ESP32 | S3 | C5 and C6 |
+| --- | --- | --- | --- |
+| Standard I²S such as INMP441, 2 per unit (left and right) | up to 4 | up to 4 | up to 2 |
+| TDM, several microphones on one line | no | yes | yes, [C5 up to 16 channels](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32c5/api-reference/peripherals/i2s.html) |
+| PDM with [conversion in the chip](https://docs.espressif.com/projects/esp-idf/en/v5.5.7/esp32/api-reference/peripherals/i2s.html) | yes | yes | no, only in software |
+
+These are the hardware limits. RAM may run out earlier. Version 1 includes the INMP441, as a single microphone and as a pair. TDM and PDM follow as additional drivers.
+
+## Operation
+
+### Console
+
+The console runs on UART0 at 115200 baud. In PuTTY, the "Serial" connection type is all you need.
+
+| Command | Effect |
+| --- | --- |
+| `help` | Show all commands |
+| `show`, `get <name>`, `set <name> <value>` | Read and change settings |
+| `wifi scan`, `wifi status` | Find networks, show connection and IP |
+| `mic list`, `mic level` | Show microphones and live levels |
+| `rtsp status` | Show streams, clients and lost packets |
+| `mem` | Show free RAM, largest block and stack reserves |
+| `log <level>` | Make logging quieter or more verbose |
+| `reboot`, `factory-reset` | Restart, reset everything to factory settings |
+
+- **First start:** `set wifi.ssid MyNetwork`, then `set wifi.password`. The password prompt hides the input.
+- **Convenience:** Backspace and history work. Log lines do not break up what you are typing.
+- **Boards with two USB ports:** The console is on the UART port. Support for the chip's second port can be added later.
+
+### Settings
+
+| Group | Examples | Takes effect |
+| --- | --- | --- |
+| `wifi` | Name, password, device name, static IP | After reconnecting |
+| `mic0`, `mic1` | On or off, gain, high-pass and low-pass | Immediately |
+| `audio` | Sample rate per microphone, buffer in ms | After a brief stream restart |
+| `rtsp` | Port, password, maximum clients | Password immediately, the rest after a restart |
+| `web` | Password, live audio on or off | Immediately |
+
+Pins belong in the board file because they depend on the circuit board.
+
+### Web server
+
+- **Status:** Wi-Fi strength, RAM, uptime, levels, RTSP address to copy
+- **Settings:** the same list as in the console, passwords are never shown
+- **Live audio:** uncompressed 16-bit audio over a WebSocket, about 96 KB/s for 48 kHz mono
+- **Spectrum and waterfall:**
+    - 2048 points give a resolution of about 23 Hz at 48 kHz
+    - Linear or logarithmic frequency axis, selectable color scale and sensitivity
+    - Pause, frequency under the mouse pointer, display also works with sound off
+- **Without HTTPS:** The browsers' modern audio component, [AudioWorklet, requires HTTPS](https://developer.mozilla.org/docs/Web/API/AudioWorklet). The plan therefore uses the older Web Audio playback with a small buffer. Sound only starts after a click, as browsers require.
+
+### Passwords
+
+Both passwords are built in from version 1 but optional. Empty means open, and the web interface points this out.
+
+| Access | Method | Protection on the Wi-Fi |
+| --- | --- | --- |
+| RTSP | Digest from the library | Password never crosses the network in plain text |
+| Web server | Login page with session, also covers live audio | Password can be read during login because there is no HTTPS |
+| Console | None | Anyone with the cable has access and can reset passwords |
+
+In flash, both passwords are stored only as hashes, while the Wi-Fi password is readable. The audio itself is unencrypted on both paths. HTTPS is left out for now because it would probably need too much RAM on the classic ESP32. The firmware therefore belongs on your own network only, not on the open internet.
+
+## RAM on the classic ESP32 without PSRAM
+
+An estimated 54 KB stay free with one microphone, 48 kHz, two RTSP listeners and one browser listener. These numbers are estimates, and milestone 1 replaces them with measurements.
+
+| Item | Assumption | KB |
+| --- | --- | --- |
+| **Available** | [Espressif's measurement with default Wi-Fi settings](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-guides/wifi-driver/wifi-performance-and-power-save.html) | **144** |
+| RTSP packet buffer | 200 ms of audio | 20 |
+| TCP send buffers | 3 connections at 6 KB each | 18 |
+| Live audio buffer | 100 ms of audio | 10 |
+| I²S buffer | 40 ms at 32 bits | 8 |
+| RTSP threads | Stack | 8 |
+| Web server | Stack | 8 |
+| Console | Stack and line buffer | 5 |
+| Settings and status | Tables and text | 5 |
+| RTSP clients | 2 at 2 KB each | 4 |
+| Audio thread | Stack | 4 |
+| **Total used** | | **90** |
+| **Remaining** | | **54** |
+
+Static data of the Rust firmware still has to be subtracted. Espressif measured with its own test program.
+
+- **Target:** at least 40 KB free at all times in continuous operation, largest block at least 16 KB
+- **Second microphone:** costs roughly another 30 KB and therefore misses the target. One microphone is guaranteed on this chip.
+- **Limits on this chip:** 2 RTSP clients and 1 live browser listener to begin with. Further ones get a clear refusal instead of dropouts.
+
+**If it is not enough**, in this order:
+
+1. Shrink the Wi-Fi buffers. Espressif measures 185 instead of 144 KB free this way, still with sufficient throughput.
+2. Cut the RTSP buffer from 200 to 100 ms, which saves 10 KB.
+3. Lower the sample rate to 32 kHz, which saves a third of all audio buffers.
+
+**With PSRAM**, the large audio buffers move to external memory. This allows several seconds of buffering, more clients and more microphones. I²S buffers and thread stacks stay in internal RAM.
+
+## Tests
+
+Most tests run without a board. Real hardware is still needed for Wi-Fi, continuous operation and final RAM figures.
+
+| Level | What is tested | When |
+| --- | --- | --- |
+| PC | Commands, settings, filters, distribution to several listeners | On every change |
+| Browser | Waterfall with known tones, playback without gaps | When the interface changes |
+| Emulator | Startup, console, web server, RTSP and RAM on all four chips | On every change |
+| Real chip | Wi-Fi, sound, 24-hour run, final RAM figures | Before every release |
+
+- **Emulator:** According to its documentation, [Espressif's esp-emu](https://github.com/espressif/esp-emulator) supports all four chips including Wi-Fi, also the S3. The 5 GHz band is missing for the C5.
+- **Microphone in the emulator:** According to the [release notes](https://github.com/espressif/esp-emulator/releases), a WAV file can replace the I²S microphone. The project documentation even lists a virtual INMP441. This allows automatic tests of the whole path from microphone to RTSP stream.
+- **Limitation:** Throughput and timing are not meaningful there.
+- **Still open:** The emulator has not been tried with this firmware.
+
+## Milestones
+
+Each milestone ends with something you can try out.
+
+1. **Foundation and RAM check:** All four chips build in CI and start in the emulator. A test setup on the classic ESP32 measures Wi-Fi, web server and audio buffers together.
+    - If less than 40 KB stay free, the budget is adjusted before milestone 2.
+2. **Console, settings, Wi-Fi:** Enter credentials via PuTTY. After a restart, the device connects on its own.
+3. **Microphone and distribution:** The INMP441 runs with filters, and `mic level` shows the level.
+4. **RTSP:** VLC and ffmpeg play `/mic0`, also with two listeners at once and with a password. This requires the first version of the RTSP library.
+5. **Web server:** Status, settings and login in the browser.
+6. **Live audio and waterfall:** Listen and watch in the browser while RTSP keeps running.
+7. **Several microphones and PSRAM:** Two INMP441 as a pair, longer buffers with PSRAM.
+8. **Acceptance:** 24-hour run on real hardware with all four chips.
+
+**Deliberately later:** updates over Wi-Fi, HTTPS, TDM and PDM microphones, a resampler for several rates from one microphone, setup through the device's own Wi-Fi hotspot, LED control.
+
+## Risks
+
+| Risk | Countermeasure |
+| --- | --- |
+| Not enough RAM on the classic ESP32 | Measurement in milestone 1, three savings steps are ready |
+| Rust packages do not match the ESP-IDF version, as they are [maintained by the community](https://crates.io/crates/esp-idf-sys) | Pin versions, upgrade only after CI passes on all chips |
+| Weak Wi-Fi causes dropouts | Buffer adjustable in ms, lost packets visible in console and web interface |
+| Emulator behaves differently from the chip | Final RAM figures and the 24-hour run only on real hardware |
+
+## Open questions
+
+- [ ] Which boards are available, with how much PSRAM and which pins? The first board files are based on this.
