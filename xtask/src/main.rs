@@ -212,7 +212,7 @@ impl Firmware<'_> {
         Ok(self.output_dir().join(program))
     }
 
-    /// espflash with chip, flash size and the bootloader and partition table of this build
+    /// espflash with chip, flash size and the bootloader of this build
     fn espflash(&self, subcommand: &str) -> Command {
         let output = self.output_dir();
         let mut command = Command::new("espflash");
@@ -223,7 +223,7 @@ impl Firmware<'_> {
             .arg("--bootloader")
             .arg(output.join("bootloader.bin"))
             .arg("--partition-table")
-            .arg(output.join("partition-table.bin"));
+            .arg(self.root.join("firmware/partitions.csv"));
         command
     }
 

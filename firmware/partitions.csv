@@ -1,0 +1,6 @@
+# Name,   Type, SubType, Offset,  Size
+# Settings and Wi-Fi calibration, moving them would lose the settings.
+nvs,      data, nvs,     0x9000,  0x6000
+phy_init, data, phy,     0xf000,  0x1000
+# Everything else of the first 2 MB, so it fits on every board.
+factory,  app,  factory, 0x10000, 0x1f0000

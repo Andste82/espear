@@ -1,9 +1,6 @@
 # ESP-IDF settings for all boards. `cargo xtask build` adds flash size and PSRAM
 # from the board file.
 
-# The default partition of 1 MB is too small for Wi-Fi plus Rust.
-CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
-
 # Rust needs more stack than C (default 3584 bytes).
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
 

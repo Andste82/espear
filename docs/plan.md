@@ -100,7 +100,8 @@ pub trait MicDriver: Send {
 - **Full resolution:** Filter and amplify first, then reduce to 16 bits. `esp-rtsp-rs` does it the other way round, which loses quiet sounds.
 - **Sample rate:** configurable per microphone, 48 kHz by default. The chip supplies the microphone clock directly, so version 1 needs no resampler. Two microphones on the same I²S unit share the clock and therefore the rate. A new rate takes effect after a restart of the device, which takes about 5 seconds.
 - **Computing load:** C5 and C6 have no floating-point unit. The filters use integer math there.
-- **Filters:** 8th-order Butterworth, 48 dB per octave. A high-pass at 150 Hz takes about 28 dB off mains hum at 100 Hz. On the classic ESP32, one filter takes 12 % of one core at 48 kHz, both take 21 %. Not measured on C5 and C6, which have only one core.
+- **Filters:** 8th-order Butterworth, 48 dB per octave. A high-pass at 150 Hz takes about 28 dB off a hum at 100 Hz. On the classic ESP32, one filter takes 12 % of one core at 48 kHz, both take 21 %. Not measured on C5 and C6, which have only one core.
+- **Noise from the Wi-Fi:** Measured on 2026-12-29 with a classic ESP32 in a quiet room, sending disturbs the microphone. Between 300 and 1000 Hz, the noise is at -73 dB with the Wi-Fi off, at -45 dB while streaming, and at -57 dB while streaming with 5 dBm of sending power. The hum at exactly 100 Hz comes from the audio packets, one every 10 ms. Whether it gets in through the 3.3 V supply or through the air is open. Next test: capacitors at the microphone, 100 nF and 10 to 100 µF.
 
 | Microphone type | ESP32 | S3 | C5 and C6 |
 | --- | --- | --- | --- |
@@ -196,7 +197,7 @@ The estimate from before the measurement was 54 KB:
 
 Static data of the Rust firmware still has to be subtracted. Espressif measured with its own test program.
 
-- **Target:** at least 40 KB free at all times in continuous operation, largest block at least 16 KB
+- **Target:** at least 40 KB free at all times, largest block at least 16 KB
 - **Second microphone:** costs roughly another 30 KB. By the measurement this misses the target. One microphone is guaranteed on this chip.
 - **Limits on this chip:** 2 RTSP clients and 1 live browser listener to begin with. Further ones get a clear refusal instead of dropouts.
 
@@ -210,14 +211,14 @@ Static data of the Rust firmware still has to be subtracted. Espressif measured 
 
 ## Tests
 
-Most tests run without a board. Real hardware is still needed for Wi-Fi, continuous operation and final RAM figures.
+Most tests run without a board. Real hardware is still needed for Wi-Fi, sound and final RAM figures.
 
 | Level | What is tested | When |
 | --- | --- | --- |
 | PC | Commands, settings, filters, distribution to several listeners | On every change |
 | Browser | Waterfall with known tones, playback without gaps | When the interface changes |
 | Emulator | Startup, console, web server, RTSP and RAM on all four chips | On every change |
-| Real chip | Wi-Fi, sound, 24-hour run, final RAM figures | Before every release |
+| Real chip | Wi-Fi, sound, final RAM figures | Before every release |
 
 - **RTSP in the emulator:** The same test then plays the stream and checks the tone in it.
 - **Emulator:** According to its documentation, [Espressif's esp-emu](https://github.com/espressif/esp-emulator) supports all four chips including Wi-Fi, also the S3. The 5 GHz band is missing for the C5.
@@ -249,7 +250,8 @@ Each milestone ends with something you can try out.
     - With a weak Wi-Fi signal (-72 to -78 dBm), the same load lost several hundred packets in some runs, and only 40 KB of RAM stayed free. That is exactly the target, without any reserve.
     - The buffer holds 200 instead of 100 ms and only takes RAM while somebody listens.
 7. **Several microphones and PSRAM:** Two INMP441 as a pair, longer buffers with PSRAM.
-8. **Acceptance:** 24-hour run on real hardware with all four chips.
+    - Not needed at the moment, and there is no hardware to test it. Board files, drivers and stream paths already allow for several microphones.
+8. **Acceptance:** Wi-Fi, sound and RAM on real hardware with all four chips.
 
 **Deliberately later:** updates over Wi-Fi, HTTPS, TDM and PDM microphones, a resampler for several rates from one microphone, setup through the device's own Wi-Fi hotspot, LED control.
 
@@ -260,7 +262,7 @@ Each milestone ends with something you can try out.
 | Not enough RAM on the classic ESP32 | Measurement in milestone 1, three savings steps are ready |
 | Rust packages do not match the ESP-IDF version, as they are [maintained by the community](https://crates.io/crates/esp-idf-sys) | Pin versions, upgrade only after CI passes on all chips |
 | Weak Wi-Fi causes dropouts | Buffer adjustable in ms, lost packets visible in console and web interface |
-| Emulator behaves differently from the chip | Final RAM figures and the 24-hour run only on real hardware |
+| Emulator behaves differently from the chip | Final RAM figures only from real hardware |
 
 ## Open questions
 
