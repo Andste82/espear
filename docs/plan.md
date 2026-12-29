@@ -4,7 +4,7 @@ As of 2026-12-29
 
 ## Summary
 
-ESPear is a Rust firmware that turns an ESP32, S3, C5 or C6 into a Wi-Fi microphone with an RTSP stream, a UART console and a web interface. By a first estimate it also fits the classic ESP32 without PSRAM, with one microphone. This has not been measured yet.
+ESPear is a Rust firmware that turns an ESP32, S3, C5 or C6 into a Wi-Fi microphone with an RTSP stream, a UART console and a web interface. It also fits the classic ESP32 without PSRAM, with one microphone: a test setup leaves at least 51 KB of RAM free.
 
 The main decisions:
 
@@ -167,7 +167,14 @@ In flash, both passwords are stored only as hashes, while the Wi-Fi password is 
 
 ## RAM on the classic ESP32 without PSRAM
 
-An estimated 54 KB stay free with one microphone, 48 kHz, two RTSP listeners and one browser listener. These numbers are estimates, and milestone 1 replaces them with measurements.
+**Measured on 2026-12-29: at least 51 KB stay free**, the largest block never fell below 64 KB in the reports. This is a classic ESP32 (revision 1.0) with one microphone input, 48 kHz, two RTSP listeners and one browser listener on a real Wi-Fi, measured three times for about a minute. The target of 40 KB is met.
+
+- **Test setup:** `cargo xtask flash --board esp32 --ram-check` together with `tools/ram-check-load.py`. All buffers and stacks have the sizes of the table below.
+- **What is real:** Wi-Fi, web server, I²S without a microphone, and the RTSP server `rtsp-server-rs` with its listeners over TCP. Console and settings only occupy their memory.
+- **Open problem, dropouts:** With all three listeners, some audio was lost in every run, up to 0.4 seconds of live audio within 5 seconds. The cause is not known yet. It has to be found before milestone 4.
+- **Found on the way:** Sending live audio needs its own thread with a 4 KB stack, which the table does not contain.
+
+The estimate from before the measurement was 54 KB:
 
 | Item | Assumption | KB |
 | --- | --- | --- |
@@ -188,7 +195,7 @@ An estimated 54 KB stay free with one microphone, 48 kHz, two RTSP listeners and
 Static data of the Rust firmware still has to be subtracted. Espressif measured with its own test program.
 
 - **Target:** at least 40 KB free at all times in continuous operation, largest block at least 16 KB
-- **Second microphone:** costs roughly another 30 KB and therefore misses the target. One microphone is guaranteed on this chip.
+- **Second microphone:** costs roughly another 30 KB. By the measurement this misses the target. One microphone is guaranteed on this chip.
 - **Limits on this chip:** 2 RTSP clients and 1 live browser listener to begin with. Further ones get a clear refusal instead of dropouts.
 
 **If it is not enough**, in this order:
@@ -222,6 +229,9 @@ Each milestone ends with something you can try out.
 1. **Foundation and RAM check:** All four chips build in CI and start in the emulator. A test setup on the classic ESP32 measures Wi-Fi, web server and audio buffers together.
     - If less than 40 KB stay free, the budget is adjusted before milestone 2.
 2. **Console, settings, Wi-Fi:** Enter credentials via PuTTY. After a restart, the device connects on its own.
+    - After every interruption it connects again without a restart and never gives up. The delay between attempts doubles from 1 second up to 2 minutes and starts over once the device has an IP address.
+    - RTSP and web server keep running meanwhile, listeners simply connect again.
+    - Test: switch the router off and on, then the stream works again.
 3. **Microphone and distribution:** The INMP441 runs with filters, and `mic level` shows the level.
 4. **RTSP:** VLC and ffmpeg play `/mic0`, also with two listeners at once and with a password. This requires the first version of the RTSP library.
 5. **Web server:** Status, settings and login in the browser.

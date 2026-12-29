@@ -10,12 +10,23 @@ name = "espear"
 path = "src/main.rs"
 test = false
 
+[[bin]]
+name = "ram-check"
+path = "src/bin/ram-check.rs"
+test = false
+
+[lib]
+test = false
+
 [dependencies]
+anyhow = "1"
 espear-core = { path = "../core" }
 esp-idf-svc = "=0.54.2"
 # Only pinned: esp-idf-sys 0.39.0 does not build with libc 0.2.192.
 libc = "=0.2.191"
 log = "0.4"
+# Fixed to one commit until it has releases.
+rtsp-server-rs = { git = "https://github.com/Andste82/rtsp-server-rs", rev = "037537456bf4612bcd3593fbfe9b795626c3e725" }
 
 [build-dependencies]
 embuild = "0.33.8"

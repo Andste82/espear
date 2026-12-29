@@ -12,6 +12,7 @@ use std::{
 
 use anyhow::{ensure, Context, Result};
 use clap::{Args, Parser, Subcommand};
+use serde::Deserialize;
 
 use crate::board::Board;
 
@@ -59,6 +60,9 @@ struct BoardArg {
     /// Name of a file in boards/, without .toml
     #[arg(long)]
     board: String,
+    /// Use the RAM measurement instead of the firmware, needs wifi-credentials.json
+    #[arg(long)]
+    ram_check: bool,
 }
 
 fn main() -> Result<()> {
@@ -70,6 +74,7 @@ fn main() -> Result<()> {
         Ok(Firmware {
             root,
             board: Board::load(&boards, &arg.board)?,
+            ram_check: arg.ram_check,
         })
     };
 
@@ -86,7 +91,7 @@ fn main() -> Result<()> {
             println!("{}", elf.display());
             Ok(())
         }
-        Task::Clippy(board) => load(&board)?.cargo("clippy", &["--", "-D", "warnings"]),
+        Task::Clippy(board) => load(&board)?.cargo("clippy", &["--", "-D", "warnings"], None),
         Task::Flash { board, port } => load(&board)?.flash(port.as_deref()),
         Task::Emulate {
             board,
@@ -97,9 +102,13 @@ fn main() -> Result<()> {
     }
 }
 
+/// Access point of esp-emu
+const EMULATOR_WIFI: (&str, &str) = ("myssid", "mypassword");
+
 struct Firmware<'a> {
     root: &'a Path,
     board: Board,
+    ram_check: bool,
 }
 
 impl Firmware<'_> {
@@ -114,7 +123,7 @@ impl Firmware<'_> {
             .join("release")
     }
 
-    fn cargo(&self, subcommand: &str, extra: &[&str]) -> Result<()> {
+    fn cargo(&self, subcommand: &str, extra: &[&str], wifi: Option<(&str, &str)>) -> Result<()> {
         ensure!(
             env::var_os("IDF_PATH").is_some(),
             "ESP-IDF is not active, use the dev container or run its export script first"
@@ -150,12 +159,33 @@ impl Firmware<'_> {
             .env("ESP_IDF_SYS_ROOT_CRATE", "espear-firmware")
             .env("ESP_IDF_TOOLS_INSTALL_DIR", "fromenv")
             .env("CARGO_WORKSPACE_DIR", self.root);
+        if let Some((ssid, password)) = wifi {
+            command
+                .env("ESPEAR_WIFI_SSID", ssid)
+                .env("ESPEAR_WIFI_PASSWORD", password);
+        }
         run(&mut command)
     }
 
+    /// Builds for a real board.
     fn build(&self) -> Result<PathBuf> {
-        self.cargo("build", &[])?;
-        Ok(self.output_dir().join("espear"))
+        if self.ram_check {
+            let wifi = WifiCredentials::load(&self.root.join("wifi-credentials.json"))?;
+            self.build_with((&wifi.ssid, &wifi.password))
+        } else {
+            self.build_with(EMULATOR_WIFI)
+        }
+    }
+
+    /// The credentials only matter for the RAM check.
+    fn build_with(&self, wifi: (&str, &str)) -> Result<PathBuf> {
+        let (program, wifi) = if self.ram_check {
+            ("ram-check", Some(wifi))
+        } else {
+            ("espear", None)
+        };
+        self.cargo("build", &["--bin", program], wifi)?;
+        Ok(self.output_dir().join(program))
     }
 
     /// espflash with chip, flash size and the bootloader and partition table of this build
@@ -188,7 +218,7 @@ impl Firmware<'_> {
         timeout: Option<&str>,
         extra: &[String],
     ) -> Result<()> {
-        let elf = self.build()?;
+        let elf = self.build_with(EMULATOR_WIFI)?;
         let image = self.target_dir().join("flash.bin");
         run(self
             .espflash("save-image")
@@ -212,6 +242,27 @@ impl Firmware<'_> {
             Some(text) => run_until(command.args(["--exit-on", text]), text),
             None => run(&mut command),
         }
+    }
+}
+
+/// `wifi-credentials.json`, ignored by git
+#[derive(Deserialize)]
+struct WifiCredentials {
+    #[serde(rename = "SSID")]
+    ssid: String,
+    #[serde(rename = "Password")]
+    password: String,
+}
+
+impl WifiCredentials {
+    fn load(path: &Path) -> Result<Self> {
+        let text = fs::read_to_string(path).with_context(|| {
+            format!(
+                "cannot read {}, it needs {{\"SSID\": \"...\", \"Password\": \"...\"}}",
+                path.display()
+            )
+        })?;
+        serde_json::from_str(&text).with_context(|| format!("problem in {}", path.display()))
     }
 }
 

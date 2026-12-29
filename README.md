@@ -2,7 +2,7 @@
 
 ESP32 firmware in Rust: a Wi-Fi microphone with an RTSP stream, a UART console and a web interface.
 
-**Status:** foundation of milestone 1. The firmware starts, reports its board, PSRAM and free RAM, and does nothing else yet.
+**Status:** foundation of milestone 1. The firmware starts, reports its board, PSRAM and free RAM, and does nothing else yet. A separate test setup measures the RAM under load.
 
 Target chips: ESP32 (classic, also without PSRAM), ESP32-S3, ESP32-C5 and ESP32-C6.
 
@@ -12,7 +12,7 @@ See the [project plan](docs/plan.md) for architecture, RAM budget and milestones
 
 The [dev container](.devcontainer/Dockerfile) has everything needed for all four chips: ESP-IDF, the Rust toolchains, `espflash` and the emulator `esp-emu`. It needs Docker on Linux, or on Windows through WSL 2.
 
-1. Copy `.devcontainer/.env.example` to `.devcontainer/.env` and enter a GitHub token. It gives access to the private `rtsp-server-rs` dependency.
+1. Optional: copy `.devcontainer/.env.example` to `.devcontainer/.env` and enter a GitHub token. Only `gh` and pushing from inside the container need it.
 2. Run `.devcontainer/start.sh`. The first start builds the image and takes a while. In VS Code, use "Reopen in Container" instead.
 3. Run `.devcontainer/start.sh rebuild` after changing the Dockerfile.
 
@@ -35,3 +35,11 @@ Each file in [`boards/`](boards) describes one circuit board. For your own board
 
 - **First build:** It also compiles ESP-IDF and takes several minutes. Each board has its own directory under `target/boards`, so switching between boards stays fast.
 - **Layout:** `core` holds everything that runs without hardware, `firmware` the part for the chips, `xtask` the commands above.
+
+### Measuring RAM
+
+`--ram-check` builds a test setup instead of the firmware. It runs Wi-Fi, web server, I²S and all audio buffers at once. It has no password, so use it on a test network only.
+
+1. Create `wifi-credentials.json`, which git ignores: `{"SSID": "...", "Password": "..."}`
+2. Run `cargo xtask flash --board esp32 --ram-check`. The console shows the address of the device.
+3. Run `tools/ram-check-load.py <address>`. It plays two RTSP listeners and one browser, `--rtsp` and `--browser` change that. After one minute the console shows whether the target is met.

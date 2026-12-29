@@ -6,3 +6,13 @@ CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
 
 # Rust needs more stack than C (default 3584 bytes).
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+
+# Wi-Fi events are handled and logged in this task (default 2304 bytes).
+CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=4096
+
+# Live audio for the browser
+CONFIG_HTTPD_WS_SUPPORT=y
+CONFIG_HTTPD_WS_POST_HANDSHAKE_CB_SUPPORT=y
+
+# RTSP server and web server together need more than the default of 10.
+CONFIG_LWIP_MAX_SOCKETS=16
