@@ -100,6 +100,7 @@ pub trait MicDriver: Send {
 - **Full resolution:** Filter and amplify first, then reduce to 16 bits. `esp-rtsp-rs` does it the other way round, which loses quiet sounds.
 - **Sample rate:** configurable per microphone, 48 kHz by default. The chip supplies the microphone clock directly, so version 1 needs no resampler. Two microphones on the same I²S unit share the clock and therefore the rate. A new rate takes effect after a restart of the device, which takes about 5 seconds.
 - **Computing load:** C5 and C6 have no floating-point unit. The filters use integer math there.
+- **Filters:** 8th-order Butterworth, 48 dB per octave. A high-pass at 150 Hz takes about 28 dB off mains hum at 100 Hz. On the classic ESP32, one filter takes 12 % of one core at 48 kHz, both take 21 %. Not measured on C5 and C6, which have only one core.
 
 | Microphone type | ESP32 | S3 | C5 and C6 |
 | --- | --- | --- | --- |
@@ -245,6 +246,7 @@ Each milestone ends with something you can try out.
 6. **Live audio and waterfall:** Listen and watch in the browser while RTSP keeps running.
     - Done on 2026-12-29, tested in Chromium with a classic ESP32: 28 seconds without a gap, known tones appear at the right frequency and level.
     - With two RTSP listeners and one browser for 45 seconds, at least 50 KB of RAM stayed free. RTSP lost one packet in one of two runs.
+    - With a weak Wi-Fi signal (-72 to -78 dBm), the same load lost several hundred packets in some runs, and only 40 KB of RAM stayed free. That is exactly the target, without any reserve.
     - The buffer holds 200 instead of 100 ms and only takes RAM while somebody listens.
 7. **Several microphones and PSRAM:** Two INMP441 as a pair, longer buffers with PSRAM.
 8. **Acceptance:** 24-hour run on real hardware with all four chips.

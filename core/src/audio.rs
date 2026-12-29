@@ -37,7 +37,7 @@ impl std::error::Error for MicError {}
 
 /// Samples have this many bits inside the filters. More than any microphone
 /// delivers, with enough room in 64 bits for the products.
-const FILTER_BITS: u32 = 28;
+const FILTER_BITS: u32 = 27;
 const FROM_32_BITS: u32 = 32 - FILTER_BITS;
 const TO_16_BITS: u32 = FILTER_BITS - 16;
 const COEFFICIENT_BITS: u32 = 29;
@@ -87,14 +87,14 @@ impl Processing {
     pub fn process(&mut self, input: &[i32], output: &mut [i16]) {
         const SHIFT: u32 = GAIN_BITS + TO_16_BITS;
         for (&input, output) in input.iter().zip(output) {
-            let mut sample = i64::from(input >> FROM_32_BITS);
+            let mut sample = input >> FROM_32_BITS;
             if let Some(filter) = &mut self.highpass {
                 sample = filter.next(sample);
             }
             if let Some(filter) = &mut self.lowpass {
                 sample = filter.next(sample);
             }
-            let sample = (sample * self.gain + (1 << (SHIFT - 1))) >> SHIFT;
+            let sample = (i64::from(sample) * self.gain + (1 << (SHIFT - 1))) >> SHIFT;
             *output = if self.settings.enabled {
                 sample.clamp(i16::MIN.into(), i16::MAX.into()) as i16
             } else {
@@ -108,16 +108,10 @@ fn gain(db: u32) -> i64 {
     (10_f64.powf(f64::from(db) / 20.0) * f64::from(1 << GAIN_BITS)).round() as i64
 }
 
-/// Butterworth filter of second order, 12 dB per octave
-struct Filter {
-    /// b0, b1, b2, a1, a2 with `COEFFICIENT_BITS` after the point
-    coefficients: [i64; 5],
-    /// x1, x2, y1, y2
-    past: [i64; 4],
-    /// What the last two outputs lost by rounding. Without them, low cutoff
-    /// frequencies would add audible noise.
-    rests: [i64; 2],
-}
+/// Butterworth filter of 8th order, 48 dB per octave
+struct Filter([Stage; STAGES]);
+
+const STAGES: usize = 4;
 
 impl Filter {
     fn highpass(cutoff: u32, sample_rate: u32) -> Self {
@@ -128,31 +122,69 @@ impl Filter {
         Self::new(cutoff, sample_rate, |k| k * k, 2)
     }
 
-    /// `b1` is the given multiple of `b0`, and `b2` equals `b0`. Calculated
-    /// after rounding, so the high-pass removes a constant offset completely.
-    fn new(cutoff: u32, sample_rate: u32, b0: impl Fn(f64) -> f64, b1: i64) -> Self {
+    /// See `Stage::new` for `b0` and `b1`.
+    fn new(cutoff: u32, sample_rate: u32, b0: impl Fn(f64) -> f64, b1: i32) -> Self {
         let k = (consts::PI * f64::from(cutoff) / f64::from(sample_rate)).tan();
-        let norm = 1.0 / (1.0 + consts::SQRT_2 * k + k * k);
-        let fixed = |value: f64| (value * norm * f64::from(1 << COEFFICIENT_BITS)).round() as i64;
-        let b0 = fixed(b0(k));
-        let a1 = fixed(2.0 * (k * k - 1.0));
-        let a2 = fixed(1.0 - consts::SQRT_2 * k + k * k);
+        Self(std::array::from_fn(|n| {
+            // The strongest resonance comes last, when the others have already
+            // removed what would excite it.
+            let angle = consts::PI * (2 * n + 1) as f64 / (4 * STAGES) as f64;
+            Stage::new(k, 2.0 * angle.cos(), b0(k), b1)
+        }))
+    }
+
+    fn next(&mut self, sample: i32) -> i32 {
+        self.0
+            .iter_mut()
+            .fold(sample, |sample, stage| stage.next(sample))
+    }
+}
+
+/// Filter of second order. Values of 32 bits, because multiplying them is much
+/// cheaper than with 64 bits. Even the worst input gets no more than 6 times
+/// larger on its way through all stages, and 8 times would fit.
+struct Stage {
+    /// b0, a1, a2 with `COEFFICIENT_BITS` after the point, b2 equals b0
+    coefficients: [i32; 3],
+    /// b1 as a multiple of b0
+    b1: i32,
+    /// x1, x2, y1, y2
+    past: [i32; 4],
+    /// What the last two outputs lost by rounding. Without them, low cutoff
+    /// frequencies would add audible noise.
+    rests: [i64; 2],
+}
+
+impl Stage {
+    fn new(k: f64, damping: f64, b0: f64, b1: i32) -> Self {
+        let norm = 1.0 / (1.0 + damping * k + k * k);
+        let fixed = |value: f64| (value * norm * f64::from(1 << COEFFICIENT_BITS)).round() as i32;
         Self {
-            coefficients: [b0, b1 * b0, b0, a1, a2],
+            coefficients: [
+                fixed(b0),
+                fixed(2.0 * (k * k - 1.0)),
+                fixed(1.0 - damping * k + k * k),
+            ],
+            b1,
             past: [0; 4],
             rests: [0; 2],
         }
     }
 
-    fn next(&mut self, x: i64) -> i64 {
-        let [b0, b1, b2, a1, a2] = self.coefficients;
+    fn next(&mut self, x: i32) -> i32 {
+        let multiply = |a: i32, b: i32| i64::from(a) * i64::from(b);
+        let [b0, a1, a2] = self.coefficients;
         let [x1, x2, y1, y2] = self.past;
         let [rest1, rest2] = self.rests;
-        let sum = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2 + 2 * rest1 - rest2;
+        // In this order, a high-pass removes a constant offset completely.
+        let sum = multiply(b0, x + self.b1 * x1 + x2) - multiply(a1, y1) - multiply(a2, y2)
+            + 2 * rest1
+            - rest2;
         let y = sum >> COEFFICIENT_BITS;
+        debug_assert!(i32::try_from(y).is_ok());
         self.rests = [sum - (y << COEFFICIENT_BITS), rest1];
-        self.past = [x, x1, y, y1];
-        y
+        self.past = [x, x1, y as i32, y1];
+        y as i32
     }
 }
 
@@ -314,14 +346,15 @@ mod tests {
         };
         assert_close(peak(highpass, &tone(100.0, -6.0)), -9.0);
         assert_close(peak(highpass, &tone(1000.0, -6.0)), -6.0);
-        assert_close(peak(highpass, &tone(25.0, -6.0)), -30.1);
+        // One octave below
+        assert_close(peak(highpass, &tone(50.0, -6.0)), -54.2);
         let lowpass = MicSettings {
             lowpass: Some(4000),
             ..PLAIN
         };
         assert_close(peak(lowpass, &tone(4000.0, -6.0)), -9.0);
         assert_close(peak(lowpass, &tone(400.0, -6.0)), -6.0);
-        assert!(peak(lowpass, &tone(16_000.0, -6.0)) < -30.0);
+        assert!(peak(lowpass, &tone(8000.0, -6.0)) < -54.0);
     }
 
     #[test]
@@ -352,7 +385,7 @@ mod tests {
     #[test]
     fn filters_never_overflow() {
         // Worst case: full scale jumping back and forth, the extreme cutoffs
-        for period in [2, 3, 50, 2400] {
+        for period in [2, 3, 24, 48, 50, 2400] {
             let input: Vec<i32> = (0..RATE as usize)
                 .map(|n| {
                     if n % period < period / 2 {

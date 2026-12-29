@@ -71,6 +71,7 @@ ffplay -rtsp_transport tcp rtsp://192.168.1.50:8554/mic0
 - **Little delay:** VLC buffers about a second. `tools/listen.py <address>` plays with much less, on Linux and in WSL 2.
 - **Password:** Without one, everybody in the network can listen. After `set rtsp.password`, the address is `rtsp://espear:<password>@192.168.1.50:8554/mic0`.
 - **Too quiet or too loud:** `set mic0.gain 20` changes the gain at once, `mic level` shows the result.
+- **Hum:** `set mic0.highpass 150` removes mains hum at 50 and 100 Hz, `set mic0.lowpass 8000` removes hiss.
 
 ### Web interface
 
