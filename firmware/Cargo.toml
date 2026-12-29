@@ -3,6 +3,7 @@ name = "espear-firmware"
 description = "ESPear firmware, built with `cargo xtask build`"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [[bin]]

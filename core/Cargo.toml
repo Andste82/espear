@@ -3,6 +3,7 @@ name = "espear-core"
 description = "Hardware-independent part of ESPear, testable on a PC"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]

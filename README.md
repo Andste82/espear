@@ -120,3 +120,7 @@ Open `http://<address of the device>` in a browser. The page shows level, stream
 "Listen" plays the microphone and shows spectrum and waterfall, one browser at a time. `set web.live off` switches this off.
 
 Without `web.password`, everybody in the network can listen and change the settings. The login is not encrypted, so use the device in your own network only. Forgotten passwords can be replaced on the console.
+
+## License
+
+[MIT](LICENSE)
