@@ -1,13 +1,20 @@
 use std::{thread, time::Duration};
 
-use esp_idf_svc::{log::EspLogger, sys};
-use espear_firmware::{internal_ram, psram_size, BOARD};
+use anyhow::Result;
+use esp_idf_svc::{
+    hal::{peripherals::Peripherals, task::thread::ThreadSpawnConfiguration},
+    sys,
+};
+use espear_firmware::{
+    console::Console, internal_ram, psram_size, storage::Storage, terminal, wifi::Wifi, BOARD,
+};
 
-const REPORT_INTERVAL: Duration = Duration::from_secs(10);
+const CONSOLE_STACK: usize = 6 * 1024;
+const RAM_CHECK_INTERVAL: Duration = Duration::from_secs(10);
 
-fn main() {
+fn main() -> Result<()> {
     sys::link_patches();
-    EspLogger::initialize_default();
+    terminal::start()?;
 
     log::info!(
         "ESPear {} on board {} ({:?})",
@@ -15,24 +22,40 @@ fn main() {
         BOARD.name,
         BOARD.chip
     );
-    for mic in BOARD.mics {
-        log::info!("{mic:?}");
-    }
     match BOARD.check_psram(psram_size()) {
         Ok(()) => log::info!("PSRAM: {} MB usable", BOARD.usable_psram() >> 20),
         Err(mismatch) => log::warn!("PSRAM: {mismatch}"),
     }
 
-    // The emulator run in CI waits for this line.
-    log::info!("ESPear ready");
+    let storage = Storage::load()?;
+    let config = storage.settings().wifi();
+    let wifi = Wifi::start(Peripherals::take()?.modem, config.as_ref())?;
+    if config.is_none() {
+        log::warn!("No Wi-Fi set, enter: set wifi.ssid <name>, set wifi.password, wifi connect");
+    }
+    log::info!("{}", internal_ram());
 
+    // The name that `mem` shows, the one of Rust does not reach ESP-IDF.
+    ThreadSpawnConfiguration {
+        name: Some(c"console"),
+        ..Default::default()
+    }
+    .set()?;
+    thread::Builder::new()
+        .stack_size(CONSOLE_STACK)
+        .spawn(|| Console { storage, wifi }.run())?;
+
+    // The emulator test waits for this line.
+    log::info!("ESPear ready, enter help for all commands");
+
+    let mut was_ok = true;
     loop {
         let memory = internal_ram();
-        if memory.meets_target() {
-            log::info!("{memory}");
-        } else {
+        let ok = memory.meets_target();
+        if was_ok && !ok {
             log::warn!("{memory}, below target");
         }
-        thread::sleep(REPORT_INTERVAL);
+        was_ok = ok;
+        thread::sleep(RAM_CHECK_INTERVAL);
     }
 }

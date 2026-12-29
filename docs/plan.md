@@ -120,13 +120,14 @@ The console runs on UART0 at 115200 baud. In PuTTY, the "Serial" connection type
 | `help` | Show all commands |
 | `show`, `get <name>`, `set <name> <value>` | Read and change settings |
 | `wifi scan`, `wifi status` | Find networks, show connection and IP |
+| `wifi connect` | Connect with the current settings, without a restart |
 | `mic list`, `mic level` | Show microphones and live levels |
 | `rtsp status` | Show streams, clients and lost packets |
 | `mem` | Show free RAM, largest block and stack reserves |
 | `log <level>` | Make logging quieter or more verbose |
 | `reboot`, `factory-reset` | Restart, reset everything to factory settings |
 
-- **First start:** `set wifi.ssid MyNetwork`, then `set wifi.password`. The password prompt hides the input.
+- **First start:** `set wifi.ssid MyNetwork`, `set wifi.password`, then `wifi connect`. The password prompt hides the input.
 - **Convenience:** Backspace and history work. Log lines do not break up what you are typing.
 - **Boards with two USB ports:** The console is on the UART port. Support for the chip's second port can be added later.
 
@@ -134,7 +135,7 @@ The console runs on UART0 at 115200 baud. In PuTTY, the "Serial" connection type
 
 | Group | Examples | Takes effect |
 | --- | --- | --- |
-| `wifi` | Name, password, device name, static IP | After reconnecting |
+| `wifi` | Name, password, device name, static IP | After `wifi connect` or a restart |
 | `mic0`, `mic1` | On or off, gain, high-pass and low-pass | Immediately |
 | `audio` | Sample rate per microphone, buffer in ms | After a brief stream restart |
 | `rtsp` | Port, password, maximum clients | Password immediately, the rest after a restart |
@@ -220,7 +221,7 @@ Most tests run without a board. Real hardware is still needed for Wi-Fi, continu
 - **Emulator:** According to its documentation, [Espressif's esp-emu](https://github.com/espressif/esp-emulator) supports all four chips including Wi-Fi, also the S3. The 5 GHz band is missing for the C5.
 - **Microphone in the emulator:** According to the [release notes](https://github.com/espressif/esp-emulator/releases), a WAV file can replace the I²S microphone. The project documentation even lists a virtual INMP441. This allows automatic tests of the whole path from microphone to RTSP stream.
 - **Limitation:** Throughput and timing are not meaningful there.
-- **Still open:** The emulator has not been tried with this firmware.
+- **In use since milestone 2:** `cargo xtask emulator-test` types the Wi-Fi credentials on the console, restarts the device and waits until it is online. CI runs it for all four chips.
 
 ## Milestones
 
@@ -231,7 +232,8 @@ Each milestone ends with something you can try out.
 2. **Console, settings, Wi-Fi:** Enter credentials via PuTTY. After a restart, the device connects on its own.
     - After every interruption it connects again without a restart and never gives up. The delay between attempts doubles from 1 second up to 2 minutes and starts over once the device has an IP address.
     - RTSP and web server keep running meanwhile, listeners simply connect again.
-    - Test: switch the router off and on, then the stream works again.
+    - Tested on a classic ESP32 on 2026-12-29: online about 5 seconds after a restart, also with a static IP.
+    - Still to test: switch the router off and on. The stream part of this test follows in milestone 4.
 3. **Microphone and distribution:** The INMP441 runs with filters, and `mic level` shows the level.
 4. **RTSP:** VLC and ffmpeg play `/mic0`, also with two listeners at once and with a password. This requires the first version of the RTSP library.
 5. **Web server:** Status, settings and login in the browser.

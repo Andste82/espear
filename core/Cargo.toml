@@ -4,3 +4,6 @@ description = "Hardware-independent part of ESPear, testable on a PC"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+
+[dependencies]
+log = "0.4"

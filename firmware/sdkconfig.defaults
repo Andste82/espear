@@ -19,3 +19,6 @@ CONFIG_LWIP_MAX_SOCKETS=16
 
 # Full speed on ESP32 and ESP32-S3 (default 160 MHz). C5 and C6 ignore it.
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+
+# The console command `mem` lists the unused stack of all tasks.
+CONFIG_FREERTOS_USE_TRACE_FACILITY=y

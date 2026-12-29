@@ -720,6 +720,9 @@ dependencies = [
 [[package]]
 name = "espear-core"
 version = "0.1.0"
+dependencies = [
+ "log",
+]
 
 [[package]]
 name = "espear-firmware"

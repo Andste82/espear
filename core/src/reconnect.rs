@@ -1,7 +1,7 @@
 //! Decides when to connect to the Wi-Fi again. It never gives up.
 //!
 //! The firmware reports what happened and carries out the returned action.
-//! Every state except `Online` has a running timer, so a missing or lost
+//! Every state except `Off` and `Online` has a running timer, so a missing or lost
 //! Wi-Fi event cannot stop the reconnecting.
 
 use std::time::Duration;
@@ -13,6 +13,8 @@ pub const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
+    /// Not supposed to connect
+    Off,
     /// Waiting for the next attempt
     Waiting,
     /// Connecting, or connected but still without an IP address
@@ -23,8 +25,10 @@ pub enum State {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
-    /// The Wi-Fi driver is running.
-    Started,
+    /// Connect from now on. The Wi-Fi driver is running.
+    Start,
+    /// Disconnect and stay so.
+    Stop,
     /// The connection was lost or could not be established.
     Disconnected,
     GotIp,
@@ -43,6 +47,8 @@ pub enum Action {
     AwaitIp { timeout: Duration },
     /// Stop the timer.
     StopTimer,
+    /// Drop a connection that may still exist and stop the timer.
+    Disconnect,
 }
 
 #[derive(Debug)]
@@ -54,7 +60,7 @@ pub struct Reconnect {
 impl Default for Reconnect {
     fn default() -> Self {
         Self {
-            state: State::Waiting,
+            state: State::Off,
             next_delay: FIRST_DELAY,
         }
     }
@@ -67,7 +73,7 @@ impl Reconnect {
 
     pub fn handle(&mut self, event: Event) -> Option<Action> {
         match (self.state, event) {
-            (State::Waiting, Event::Started | Event::Timer) => {
+            (State::Off, Event::Start) | (State::Waiting, Event::Timer) => {
                 self.state = State::Connecting;
                 Some(Action::Connect {
                     timeout: ATTEMPT_TIMEOUT,
@@ -93,6 +99,10 @@ impl Reconnect {
                     timeout: ATTEMPT_TIMEOUT,
                 })
             }
+            (State::Waiting | State::Connecting | State::Online, Event::Stop) => {
+                *self = Self::default();
+                Some(Action::Disconnect)
+            }
             // Late or repeated events, for example the disconnect that `Wait` causes.
             _ => None,
         }
@@ -116,7 +126,7 @@ mod tests {
     #[test]
     fn delays_double_up_to_two_minutes_and_never_end() {
         let mut wifi = Reconnect::default();
-        assert_eq!(wifi.handle(Event::Started), CONNECT);
+        assert_eq!(wifi.handle(Event::Start), CONNECT);
         for seconds in [1, 2, 4, 8, 16, 32, 64, 120, 120, 120] {
             assert_eq!(wifi.handle(Event::Disconnected), wait(seconds));
             assert_eq!(wifi.handle(Event::Timer), CONNECT);
@@ -130,7 +140,7 @@ mod tests {
     #[test]
     fn success_resets_the_delay() {
         let mut wifi = Reconnect::default();
-        wifi.handle(Event::Started);
+        wifi.handle(Event::Start);
         for _ in 0..5 {
             wifi.handle(Event::Disconnected);
             wifi.handle(Event::Timer);
@@ -143,7 +153,7 @@ mod tests {
     #[test]
     fn attempt_without_ip_address_is_repeated() {
         let mut wifi = Reconnect::default();
-        wifi.handle(Event::Started);
+        wifi.handle(Event::Start);
         assert_eq!(wifi.handle(Event::Timer), wait(1));
         // Caused by dropping the connection, must not count as another failure.
         assert_eq!(wifi.handle(Event::Disconnected), None);
@@ -154,7 +164,7 @@ mod tests {
     #[test]
     fn lost_ip_address_gets_time_to_return() {
         let mut wifi = Reconnect::default();
-        wifi.handle(Event::Started);
+        wifi.handle(Event::Start);
         wifi.handle(Event::GotIp);
         assert_eq!(
             wifi.handle(Event::LostIp),
@@ -168,9 +178,32 @@ mod tests {
     }
 
     #[test]
+    fn stop_ends_everything_until_the_next_start() {
+        let mut wifi = Reconnect::default();
+        assert_eq!(wifi.handle(Event::Stop), None);
+        for before in [
+            &[Event::Start][..],
+            &[Event::Start, Event::GotIp],
+            &[Event::Start, Event::Disconnected],
+        ] {
+            for &event in before {
+                wifi.handle(event);
+            }
+            assert_eq!(wifi.handle(Event::Stop), Some(Action::Disconnect));
+            for late in [Event::Disconnected, Event::Timer, Event::GotIp] {
+                assert_eq!(wifi.handle(late), None);
+            }
+            assert_eq!(wifi.state(), State::Off);
+        }
+        // Starts again with the shortest delay.
+        assert_eq!(wifi.handle(Event::Start), CONNECT);
+        assert_eq!(wifi.handle(Event::Disconnected), wait(1));
+    }
+
+    #[test]
     fn renewed_address_changes_nothing() {
         let mut wifi = Reconnect::default();
-        wifi.handle(Event::Started);
+        wifi.handle(Event::Start);
         wifi.handle(Event::GotIp);
         assert_eq!(wifi.handle(Event::GotIp), None);
         assert_eq!(wifi.handle(Event::Timer), None);

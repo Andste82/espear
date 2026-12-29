@@ -53,6 +53,9 @@ enum Task {
         #[arg(last = true)]
         extra: Vec<String>,
     },
+    /// Enter the Wi-Fi on the console in the emulator, restart, and check that
+    /// the device connects on its own
+    EmulatorTest(BoardArg),
 }
 
 #[derive(Args)]
@@ -99,11 +102,21 @@ fn main() -> Result<()> {
             timeout,
             extra,
         } => load(&board)?.emulate(exit_on.as_deref(), timeout.as_deref(), &extra),
+        Task::EmulatorTest(board) => load(&board)?.emulator_test(),
     }
 }
 
 /// Access point of esp-emu
 const EMULATOR_WIFI: (&str, &str) = ("myssid", "mypassword");
+
+/// What the console shows, and what the test then types. esp-emu repeats this
+/// after a restart, so the first text must only appear without a Wi-Fi.
+const EMULATOR_TEST: [(&str, &str); 4] = [
+    ("No Wi-Fi set", "set wifi.ssid myssid\\r"),
+    ("wifi.ssid = myssid", "set wifi.password\\r"),
+    ("New value", "mypassword\\r"),
+    ("wifi.password = (hidden)", "reboot\\r"),
+];
 
 struct Firmware<'a> {
     root: &'a Path,
@@ -210,6 +223,15 @@ impl Firmware<'_> {
             command.args(["--port", port]);
         }
         run(command.arg("--monitor").arg(elf))
+    }
+
+    fn emulator_test(&self) -> Result<()> {
+        ensure!(!self.ram_check, "the RAM check has no console");
+        let mut extra = Vec::new();
+        for (shown, typed) in EMULATOR_TEST {
+            extra.extend(["--inject-on", shown, "--inject", typed].map(String::from));
+        }
+        self.emulate(Some("Wi-Fi: online"), Some("90s"), &extra)
     }
 
     fn emulate(

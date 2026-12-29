@@ -2,7 +2,7 @@
 
 ESP32 firmware in Rust: a Wi-Fi microphone with an RTSP stream, a UART console and a web interface.
 
-**Status:** foundation of milestone 1. The firmware starts, reports its board, PSRAM and free RAM, and does nothing else yet. A separate test setup measures the RAM under load.
+**Status:** milestone 2. The device has a console, stores its settings and stays connected to the Wi-Fi. It does not record audio yet. A separate test setup measures the RAM under load.
 
 Target chips: ESP32 (classic, also without PSRAM), ESP32-S3, ESP32-C5 and ESP32-C6.
 
@@ -28,6 +28,7 @@ cargo xtask check                                # check all board files
 cargo xtask build --board esp32s3                # build the firmware
 cargo xtask flash --board esp32s3 --port /dev/ttyUSB0   # build, flash, open the console
 cargo xtask emulate --board esp32s3              # build and run without a board
+cargo xtask emulator-test --board esp32s3        # enter the Wi-Fi, restart, check the connection
 cargo test                                       # tests of core and xtask, no chip needed
 ```
 
@@ -43,3 +44,16 @@ Each file in [`boards/`](boards) describes one circuit board. For your own board
 1. Create `wifi-credentials.json`, which git ignores: `{"SSID": "...", "Password": "..."}`
 2. Run `cargo xtask flash --board esp32 --ram-check`. The console shows the address of the device.
 3. Run `tools/ram-check-load.py <address>`. It plays two RTSP listeners and one browser, `--rtsp` and `--browser` change that. After one minute the console shows whether the target is met.
+
+## First start
+
+Open the console on the UART port of the board with 115200 baud, for example with PuTTY ("Serial") or `picocom`. Then enter the Wi-Fi:
+
+```text
+> set wifi.ssid MyNetwork
+> set wifi.password
+New value, input is hidden:
+> wifi connect
+```
+
+The device stores this and connects on its own after every restart. `help` shows all commands, `show` all settings.

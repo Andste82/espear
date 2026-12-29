@@ -25,9 +25,11 @@ use esp_idf_svc::{
     },
     io::Write as _,
     log::EspLogger,
+    nvs::EspDefaultNvsPartition,
     sys::{self, esp, EspError},
     ws::FrameType,
 };
+use espear_core::settings::{Settings, WIFI_PASSWORD, WIFI_SSID};
 use espear_firmware::{internal_ram, wifi::Wifi, BOARD};
 use rtsp_server::{AudioFormat, AudioInput, RtspServer, ServerConfig, ServerHandle, Stream};
 
@@ -117,6 +119,8 @@ fn main() -> Result<()> {
     log::info!("at startup: {}", internal_ram());
 
     let peripherals = Peripherals::take()?;
+    // The Wi-Fi keeps its calibration there.
+    let _flash = EspDefaultNvsPartition::take()?;
     let _wifi = connect_wifi(peripherals.modem)?;
     log::info!("with Wi-Fi: {}", internal_ram());
 
@@ -202,7 +206,10 @@ fn connect_wifi(modem: Modem<'static>) -> Result<Wifi> {
     let ssid = option_env!("ESPEAR_WIFI_SSID").unwrap_or_default();
     let password = option_env!("ESPEAR_WIFI_PASSWORD").unwrap_or_default();
     ensure!(!ssid.is_empty(), "built without Wi-Fi credentials");
-    let wifi = Wifi::start(modem, ssid, password)?;
+    let mut settings = Settings::default();
+    settings.set(&WIFI_SSID, ssid)?;
+    settings.set(&WIFI_PASSWORD, password)?;
+    let wifi = Wifi::start(modem, settings.wifi().as_ref())?;
     loop {
         if let Some(ip) = wifi.ip() {
             log::info!("RAM check address: {ip}");

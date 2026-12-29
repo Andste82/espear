@@ -1,5 +1,8 @@
 //! What all firmware programs share.
 
+pub mod console;
+pub mod storage;
+pub mod terminal;
 pub mod wifi;
 
 use esp_idf_svc::sys;
