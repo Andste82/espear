@@ -8,7 +8,7 @@ use std::{
 };
 
 use anyhow::{bail, ensure, Context, Result};
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::chip::{Chip, PsramMode};
 
@@ -27,12 +27,12 @@ pub struct Board {
     pub psram_mb: u32,
     psram_mode: Option<PsramMode>,
     #[serde(default, rename = "mic")]
-    mics: Vec<Mic>,
+    pub mics: Vec<Mic>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Mic {
+pub struct Mic {
     name: String,
     #[serde(rename = "type")]
     kind: MicType,
@@ -43,14 +43,14 @@ struct Mic {
     data: u8,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize)]
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum MicType {
     Inmp441,
     Ics43434,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum Channel {
     #[default]

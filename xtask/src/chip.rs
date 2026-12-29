@@ -37,6 +37,16 @@ impl Chip {
         }
     }
 
+    /// Name that esptool shows for the connected chip
+    pub fn esptool_name(self) -> &'static str {
+        match self {
+            Chip::Esp32 => "ESP32",
+            Chip::Esp32s3 => "ESP32-S3",
+            Chip::Esp32c5 => "ESP32-C5",
+            Chip::Esp32c6 => "ESP32-C6",
+        }
+    }
+
     /// Variant of `espear_core::board::Chip`
     pub fn core_variant(self) -> &'static str {
         match self {
