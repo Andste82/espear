@@ -7,10 +7,14 @@ use std::{
     ffi::{c_char, c_int, CStr},
     fmt, ptr,
     sync::{Mutex, MutexGuard, OnceLock, PoisonError},
+    time::Duration,
 };
 
 use anyhow::Result;
-use esp_idf_svc::sys::{self, esp};
+use esp_idf_svc::{
+    hal::delay::TickType,
+    sys::{self, esp},
+};
 use espear_core::line_editor::{Input, LineEditor, CLEAR_LINE};
 use log::{Level, LevelFilter, Log, Metadata, Record};
 
@@ -25,6 +29,8 @@ static SCREEN: Mutex<Option<Screen>> = Mutex::new(None);
 #[derive(Default)]
 struct Screen {
     editor: LineEditor,
+    /// Line that `show_live` keeps up to date
+    live: String,
     /// The last message had no line end yet.
     unfinished: bool,
 }
@@ -89,14 +95,10 @@ pub fn read_line(prompt: &'static str, hidden: bool) -> Option<String> {
     }
     let mut echo = String::new();
     loop {
-        let mut byte = 0_u8;
         // Without the lock, so log messages can appear meanwhile.
-        // SAFETY: the driver is installed, the buffer holds one byte.
-        let count =
-            unsafe { sys::uart_read_bytes(UART, (&raw mut byte).cast(), 1, sys::TickType_t::MAX) };
-        if count != 1 {
+        let Some(byte) = receive(sys::TickType_t::MAX) else {
             continue;
-        }
+        };
         echo.clear();
         let mut screen = lock();
         let input = screen.editor.push(byte, &mut echo);
@@ -110,6 +112,29 @@ pub fn read_line(prompt: &'static str, hidden: bool) -> Option<String> {
             Some(Input::Cancelled) => return None,
         }
     }
+}
+
+/// Shows changing text in one line until somebody presses a key.
+pub fn show_live(interval: Duration, mut text: impl FnMut() -> String) {
+    let ticks = TickType::from(interval).0;
+    while receive(ticks).is_none() {
+        let text = text();
+        let mut screen = lock();
+        write(CLEAR_LINE);
+        write(&text);
+        flush();
+        screen.live = text;
+    }
+    lock().live.clear();
+    say!("");
+}
+
+/// One byte, `None` if nothing arrives in time
+fn receive(ticks: sys::TickType_t) -> Option<u8> {
+    let mut byte = 0_u8;
+    // SAFETY: the driver is installed, the buffer holds one byte.
+    let count = unsafe { sys::uart_read_bytes(UART, (&raw mut byte).cast(), 1, ticks) };
+    (count == 1).then_some(byte)
 }
 
 /// Lets the arrow keys bring the line back.
@@ -146,7 +171,10 @@ impl Screen {
 
     /// Removes the typed line, prints and brings the line back.
     fn interrupt(&mut self, finished: bool, print: impl FnOnce()) {
-        let typed = self.editor.visible();
+        let typed = match self.editor.visible() {
+            None if !self.live.is_empty() => Some(("", &*self.live)),
+            typed => typed,
+        };
         if typed.is_some() && !self.unfinished {
             write(CLEAR_LINE);
         }

@@ -17,6 +17,7 @@ pub enum Command<'a> {
     WifiStatus,
     WifiConnect,
     MicList,
+    MicLevel,
     Memory,
     Log(LevelFilter),
     Reboot,
@@ -33,6 +34,7 @@ wifi scan            Find networks
 wifi status          Show connection and IP address
 wifi connect         Connect with the current settings
 mic list             Show microphones
+mic level            Show the live level until a key is pressed
 mem                  Show free RAM and unused stack
 log <level>          Set logging to off, error, warn, info, debug or trace
 reboot               Restart
@@ -87,7 +89,8 @@ pub fn parse(line: &str) -> Result<Option<Command<'_>>, CommandError<'_>> {
             ("wifi", "connect") => Command::WifiConnect,
             ("wifi", _) => return Err(CommandError::Usage("wifi scan | status | connect")),
             ("mic", "list") => Command::MicList,
-            ("mic", _) => return Err(CommandError::Usage("mic list")),
+            ("mic", "level") => Command::MicLevel,
+            ("mic", _) => return Err(CommandError::Usage("mic list | level")),
             ("mem", "") => Command::Memory,
             ("log", level) => Command::Log(level.parse().map_err(|_| {
                 CommandError::Usage("log off | error | warn | info | debug | trace")

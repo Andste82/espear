@@ -1,6 +1,6 @@
 //! Carries out the commands entered on UART0.
 
-use std::{ffi::CStr, ptr};
+use std::{ffi::CStr, ptr, time::Duration};
 
 use anyhow::Result;
 use esp_idf_svc::sys;
@@ -11,16 +11,21 @@ use espear_core::{
 };
 
 use crate::{
-    internal_ram, say,
+    internal_ram,
+    microphone::Microphone,
+    say,
     storage::{self, Storage},
     terminal,
     wifi::Wifi,
     BOARD,
 };
 
+const LEVEL_INTERVAL: Duration = Duration::from_millis(200);
+
 pub struct Console {
     pub storage: Storage,
     pub wifi: Wifi,
+    pub mic: Microphone,
 }
 
 impl Console {
@@ -77,6 +82,13 @@ impl Console {
                     );
                 }
             }
+            Command::MicLevel => {
+                say!("Press any key to stop");
+                self.mic.take_level();
+                terminal::show_live(LEVEL_INTERVAL, || {
+                    format!("{}: {}", self.mic.name(), self.mic.take_level())
+                });
+            }
             Command::Memory => memory(),
             Command::Log(level) => {
                 terminal::set_log_level(level);
@@ -118,11 +130,15 @@ impl Console {
             },
         };
         self.storage.set(setting, value)?;
-        say!(
-            "{} = {}, used after: wifi connect",
-            setting.name,
-            self.storage.settings().display(setting)
-        );
+        let settings = self.storage.settings();
+        let hint = match setting.group() {
+            "wifi" => ", used after: wifi connect",
+            _ => "",
+        };
+        say!("{} = {}{hint}", setting.name, settings.display(setting));
+        if setting.group() == "mic0" {
+            self.mic.update(settings.mic0());
+        }
         Ok(())
     }
 

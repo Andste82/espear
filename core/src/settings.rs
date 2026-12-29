@@ -2,7 +2,10 @@
 
 use std::{collections::BTreeMap, error::Error, fmt, net::Ipv4Addr, str::FromStr};
 
-use crate::wifi::{Address, WifiConfig};
+use crate::{
+    audio::MicSettings,
+    wifi::{Address, WifiConfig},
+};
 
 /// Every value is stored as text and checked by `kind` before it is accepted.
 #[derive(Debug, PartialEq, Eq)]
@@ -19,6 +22,17 @@ pub enum Kind {
     WifiName,
     WifiPassword,
     DeviceName,
+    OnOff,
+    /// Whole number in this range
+    Number {
+        min: u32,
+        max: u32,
+    },
+    /// Frequency in Hz in this range, or 0 for off
+    Frequency {
+        min: u32,
+        max: u32,
+    },
     /// IP address, may be empty
     Ip,
     /// IP address with network size such as `192.168.1.50/24`, may be empty
@@ -62,14 +76,46 @@ pub static WIFI_DNS: Setting = Setting {
     kind: Kind::Ip,
 };
 
+pub static MIC0_ENABLED: Setting = Setting {
+    name: "mic0.enabled",
+    description: "Microphone on or off, off means silence",
+    default: "on",
+    kind: Kind::OnOff,
+};
+pub static MIC0_GAIN: Setting = Setting {
+    name: "mic0.gain",
+    description: "Gain in dB, 0 to 60",
+    default: "15",
+    kind: Kind::Number { min: 0, max: 60 },
+};
+pub static MIC0_HIGHPASS: Setting = Setting {
+    name: "mic0.highpass",
+    description: "Removes everything below this frequency, 20 to 2000 Hz, 0 for off",
+    default: "100",
+    kind: Kind::Frequency { min: 20, max: 2000 },
+};
+pub static MIC0_LOWPASS: Setting = Setting {
+    name: "mic0.lowpass",
+    description: "Removes everything above this frequency, 1000 to 20000 Hz, 0 for off",
+    default: "0",
+    kind: Kind::Frequency {
+        min: 1000,
+        max: 20_000,
+    },
+};
+
 /// The list that console and web server show.
-pub static ALL: [&Setting; 6] = [
+pub static ALL: [&Setting; 10] = [
     &WIFI_SSID,
     &WIFI_PASSWORD,
     &WIFI_HOSTNAME,
     &WIFI_IP,
     &WIFI_GATEWAY,
     &WIFI_DNS,
+    &MIC0_ENABLED,
+    &MIC0_GAIN,
+    &MIC0_HIGHPASS,
+    &MIC0_LOWPASS,
 ];
 
 pub fn find(name: &str) -> Option<&'static Setting> {
@@ -77,12 +123,23 @@ pub fn find(name: &str) -> Option<&'static Setting> {
 }
 
 impl Setting {
+    /// The part before the point
+    pub fn group(&self) -> &'static str {
+        self.name.split('.').next().unwrap_or_default()
+    }
+
     /// Secret values are never shown.
     pub fn is_secret(&self) -> bool {
         self.kind == Kind::WifiPassword
     }
 
     pub fn check(&self, value: &str) -> Result<(), InvalidValue> {
+        // Only the normal form, so comparing with the default works.
+        let number = || {
+            let number = value.parse::<u32>().ok()?;
+            (number.to_string() == value).then_some(number)
+        };
+        let range;
         let (ok, expected) = match self.kind {
             Kind::WifiName => (value.len() <= 32, "at most 32 bytes"),
             Kind::WifiPassword => (is_wifi_password(value), "8 to 63 characters, or empty"),
@@ -90,6 +147,16 @@ impl Setting {
                 is_device_name(value),
                 "1 to 30 letters, digits and hyphens, no hyphen at the ends",
             ),
+            Kind::OnOff => (matches!(value, "on" | "off"), "on or off"),
+            Kind::Number { min, max } => {
+                range = format!("a number from {min} to {max}");
+                (number().is_some_and(|n| (min..=max).contains(&n)), &*range)
+            }
+            Kind::Frequency { min, max } => {
+                range = format!("a frequency from {min} to {max}, or 0 for off");
+                let ok = number().is_some_and(|n| n == 0 || (min..=max).contains(&n));
+                (ok, &*range)
+            }
             Kind::Ip => (
                 value.is_empty() || value.parse::<Ipv4Addr>().is_ok_and(is_usable),
                 "an address such as 192.168.1.1, or empty",
@@ -104,7 +171,7 @@ impl Setting {
         } else {
             Err(InvalidValue {
                 name: self.name,
-                expected,
+                expected: expected.to_owned(),
             })
         }
     }
@@ -156,7 +223,7 @@ impl FromStr for IpWithNetwork {
 #[derive(Debug, PartialEq, Eq)]
 pub struct InvalidValue {
     name: &'static str,
-    expected: &'static str,
+    expected: String,
 }
 
 impl fmt::Display for InvalidValue {
@@ -194,6 +261,18 @@ impl Settings {
             "" => "(empty)",
             _ if setting.is_secret() => "(hidden)",
             value => value,
+        }
+    }
+
+    pub fn mic0(&self) -> MicSettings {
+        // `set` accepts only valid numbers.
+        let number = |setting| self.get(setting).parse().unwrap_or(0);
+        let frequency = |setting| Some(number(setting)).filter(|&hz| hz > 0);
+        MicSettings {
+            enabled: self.get(&MIC0_ENABLED) == "on",
+            gain_db: number(&MIC0_GAIN),
+            highpass: frequency(&MIC0_HIGHPASS),
+            lowpass: frequency(&MIC0_LOWPASS),
         }
     }
 
@@ -236,7 +315,18 @@ mod tests {
 
     #[test]
     fn values_are_checked() {
-        let cases: [(&Setting, &[&str], &[&str]); 5] = [
+        let cases: [(&Setting, &[&str], &[&str]); 8] = [
+            (&MIC0_ENABLED, &["on", "off"], &["", "1", "On"]),
+            (
+                &MIC0_GAIN,
+                &["0", "60"],
+                &["", "61", "-1", "+5", "05", "1.5", "5 dB"],
+            ),
+            (
+                &MIC0_HIGHPASS,
+                &["0", "20", "2000"],
+                &["", "19", "2001", "1e3"],
+            ),
             (
                 &WIFI_SSID,
                 &["", "My Network", "Küche"],
@@ -297,6 +387,25 @@ mod tests {
         assert_eq!(settings.display(&WIFI_PASSWORD), "(empty)");
         settings.set(&WIFI_PASSWORD, "topsecret").unwrap();
         assert_eq!(settings.display(&WIFI_PASSWORD), "(hidden)");
+    }
+
+    #[test]
+    fn microphone_follows_the_settings() {
+        let mut settings = Settings::default();
+        let mut expected = MicSettings {
+            enabled: true,
+            gain_db: 15,
+            highpass: Some(100),
+            lowpass: None,
+        };
+        assert_eq!(settings.mic0(), expected);
+        settings.set(&MIC0_HIGHPASS, "0").unwrap();
+        settings.set(&MIC0_LOWPASS, "8000").unwrap();
+        settings.set(&MIC0_ENABLED, "off").unwrap();
+        expected.enabled = false;
+        expected.highpass = None;
+        expected.lowpass = Some(8000);
+        assert_eq!(settings.mic0(), expected);
     }
 
     #[test]

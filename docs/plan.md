@@ -89,10 +89,10 @@ A new microphone only needs a small driver. Filters, levels, RTSP and the web se
 
 ```rust
 pub trait MicDriver: Send {
-    /// Sample rate and number of channels
-    fn format(&self) -> MicFormat;
-    /// Waits for samples, full resolution, interleaved channels
-    fn read(&mut self, buf: &mut [i32]) -> Result<usize, MicError>;
+    /// In Hz
+    fn sample_rate(&self) -> u32;
+    /// Waits for samples in full resolution
+    fn read(&mut self, samples: &mut [i32]) -> Result<usize, MicError>;
 }
 ```
 
@@ -221,7 +221,7 @@ Most tests run without a board. Real hardware is still needed for Wi-Fi, continu
 - **Emulator:** According to its documentation, [Espressif's esp-emu](https://github.com/espressif/esp-emulator) supports all four chips including Wi-Fi, also the S3. The 5 GHz band is missing for the C5.
 - **Microphone in the emulator:** According to the [release notes](https://github.com/espressif/esp-emulator/releases), a WAV file can replace the I²S microphone. The project documentation even lists a virtual INMP441. This allows automatic tests of the whole path from microphone to RTSP stream.
 - **Limitation:** Throughput and timing are not meaningful there.
-- **In use since milestone 2:** `cargo xtask emulator-test` types the Wi-Fi credentials on the console, restarts the device and waits until it is online. CI runs it for all four chips.
+- **In use since milestone 2:** `cargo xtask emulator-test` feeds a test tone to the microphone and checks its level, types the Wi-Fi credentials on the console, restarts the device and waits until it is online. CI runs it for all four chips.
 
 ## Milestones
 
@@ -235,6 +235,7 @@ Each milestone ends with something you can try out.
     - Tested on a classic ESP32 on 2026-12-29: online about 5 seconds after a restart, also with a static IP.
     - Still to test: switch the router off and on. The stream part of this test follows in milestone 4.
 3. **Microphone and distribution:** The INMP441 runs with filters, and `mic level` shows the level.
+    - The distribution to RTSP and browser follows with these listeners in milestones 4 and 6.
 4. **RTSP:** VLC and ffmpeg play `/mic0`, also with two listeners at once and with a password. This requires the first version of the RTSP library.
 5. **Web server:** Status, settings and login in the browser.
 6. **Live audio and waterfall:** Listen and watch in the browser while RTSP keeps running.

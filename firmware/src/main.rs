@@ -1,14 +1,22 @@
 use std::{thread, time::Duration};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use esp_idf_svc::{
     hal::{peripherals::Peripherals, task::thread::ThreadSpawnConfiguration},
     sys,
 };
 use espear_firmware::{
-    console::Console, internal_ram, psram_size, storage::Storage, terminal, wifi::Wifi, BOARD,
+    console::Console,
+    internal_ram,
+    microphone::{Inmp441, Microphone},
+    psram_size,
+    storage::Storage,
+    terminal,
+    wifi::Wifi,
+    BOARD,
 };
 
+const SAMPLE_RATE: u32 = 48_000;
 const CONSOLE_STACK: usize = 6 * 1024;
 const RAM_CHECK_INTERVAL: Duration = Duration::from_secs(10);
 
@@ -29,7 +37,11 @@ fn main() -> Result<()> {
 
     let storage = Storage::load()?;
     let config = storage.settings().wifi();
-    let wifi = Wifi::start(Peripherals::take()?.modem, config.as_ref())?;
+    let peripherals = Peripherals::take()?;
+    let mic = BOARD.mics.first().context("the board has no microphone")?;
+    let driver = Inmp441::new(peripherals.i2s0, mic, SAMPLE_RATE)?;
+    let mic = Microphone::start(mic.name, driver, storage.settings().mic0())?;
+    let wifi = Wifi::start(peripherals.modem, config.as_ref())?;
     if config.is_none() {
         log::warn!("No Wi-Fi set, enter: set wifi.ssid <name>, set wifi.password, wifi connect");
     }
@@ -43,7 +55,7 @@ fn main() -> Result<()> {
     .set()?;
     thread::Builder::new()
         .stack_size(CONSOLE_STACK)
-        .spawn(|| Console { storage, wifi }.run())?;
+        .spawn(|| Console { storage, wifi, mic }.run())?;
 
     // The emulator test waits for this line.
     log::info!("ESPear ready, enter help for all commands");

@@ -14,7 +14,7 @@ use anyhow::{ensure, Context, Result};
 use clap::{Args, Parser, Subcommand};
 use serde::Deserialize;
 
-use crate::board::Board;
+use crate::{board::Board, chip::Chip};
 
 #[derive(Parser)]
 #[command(name = "cargo xtask", about = "Builds and flashes ESPear")]
@@ -53,8 +53,8 @@ enum Task {
         #[arg(last = true)]
         extra: Vec<String>,
     },
-    /// Enter the Wi-Fi on the console in the emulator, restart, and check that
-    /// the device connects on its own
+    /// Measure a test tone at the microphone in the emulator, enter the Wi-Fi on
+    /// the console, restart and check that the device connects on its own
     EmulatorTest(BoardArg),
 }
 
@@ -109,10 +109,13 @@ fn main() -> Result<()> {
 /// Access point of esp-emu
 const EMULATOR_WIFI: (&str, &str) = ("myssid", "mypassword");
 
-/// What the console shows, and what the test then types. esp-emu repeats this
-/// after a restart, so the first text must only appear without a Wi-Fi.
-const EMULATOR_TEST: [(&str, &str); 4] = [
-    ("No Wi-Fi set", "set wifi.ssid myssid\\r"),
+/// What the console shows, and what the test then types. Every step waits for
+/// the one before. esp-emu repeats this after a restart, so the first text must
+/// only appear without a Wi-Fi.
+const EMULATOR_TEST: [(&str, &str); 5] = [
+    ("No Wi-Fi set", "mic level\\r"),
+    // Test tone of -20 dB plus the default gain of 15 dB. The space ends `mic level`.
+    ("dB, peak  -5 dB", " set wifi.ssid myssid\\r"),
     ("wifi.ssid = myssid", "set wifi.password\\r"),
     ("New value", "mypassword\\r"),
     ("wifi.password = (hidden)", "reboot\\r"),
@@ -231,6 +234,16 @@ impl Firmware<'_> {
         for (shown, typed) in EMULATOR_TEST {
             extra.extend(["--inject-on", shown, "--inject", typed].map(String::from));
         }
+        let tone = self.target_dir().join("tone.wav");
+        fs::create_dir_all(self.target_dir())?;
+        fs::write(&tone, test_tone())?;
+        extra.push("--i2s-wav-in".into());
+        extra.push(tone.display().to_string());
+        if self.board.chip == Chip::Esp32 {
+            // Its bootloader uses I2S for random numbers. The emulator then
+            // expects the tone in that format and refuses it.
+            extra.extend(["--skip-rom", "--skip-bootloader"].map(String::from));
+        }
         self.emulate(Some("Wi-Fi: online"), Some("90s"), &extra)
     }
 
@@ -265,6 +278,36 @@ impl Firmware<'_> {
             None => run(&mut command),
         }
     }
+}
+
+/// WAV file in the format of the microphone: 1 kHz with a peak of -20 dB,
+/// 48 kHz, 32 bits, on the left channel like the microphones in `boards/`
+fn test_tone() -> Vec<u8> {
+    const RATE: u32 = 48_000;
+    const SECONDS: u32 = 60;
+    /// Of both channels
+    const BYTES: u32 = 8;
+    let len = RATE * SECONDS * BYTES;
+    let mut wav = Vec::with_capacity(44 + len as usize);
+    wav.extend(b"RIFF");
+    wav.extend((36 + len).to_le_bytes());
+    wav.extend(b"WAVEfmt ");
+    wav.extend(16_u32.to_le_bytes());
+    // Uncompressed, two channels
+    wav.extend([1, 0, 2, 0]);
+    wav.extend(RATE.to_le_bytes());
+    wav.extend((RATE * BYTES).to_le_bytes());
+    // Bytes of both channels, bits of one
+    wav.extend([8, 0, 32, 0]);
+    wav.extend(b"data");
+    wav.extend(len.to_le_bytes());
+    for n in 0..RATE * SECONDS {
+        let phase = std::f64::consts::TAU * f64::from(n % 48) / 48.0;
+        let left = (phase.sin() * 0.1 * f64::from(i32::MAX)) as i32;
+        wav.extend(left.to_le_bytes());
+        wav.extend(0_i32.to_le_bytes());
+    }
+    wav
 }
 
 /// `wifi-credentials.json`, ignored by git
