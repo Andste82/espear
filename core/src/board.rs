@@ -12,7 +12,7 @@ pub enum Chip {
     Esp32C6,
 }
 
-/// The slot an INMP441 sends in, set by its L/R pin.
+/// The slot a microphone sends in, set by its L/R pin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Channel {
     Left,
@@ -22,6 +22,7 @@ pub enum Channel {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MicType {
     Inmp441,
+    Ics43434,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -47,6 +47,7 @@ struct Mic {
 #[serde(rename_all = "lowercase")]
 enum MicType {
     Inmp441,
+    Ics43434,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Deserialize)]
@@ -325,6 +326,16 @@ mod tests {
             "must share the data pin",
         );
         assert_rejected(&format!("{C6}{left}{left}"), "are called mic0");
+    }
+
+    #[test]
+    fn every_microphone_type_reaches_the_firmware() {
+        for (name, variant) in [("inmp441", "Inmp441"), ("ics43434", "Ics43434")] {
+            let mic = mic("mic0", "left", 26, 25, 33).replace("inmp441", name);
+            let board = Board::parse("test", &format!("{ESP32}{mic}")).unwrap();
+            let expected = format!("kind: MicType::{variant},");
+            assert!(board.rust_source().contains(&expected), "{name}");
+        }
     }
 
     #[test]

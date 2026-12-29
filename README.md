@@ -60,9 +60,9 @@ The device stores this and connects on its own after every restart. `help` shows
 
 ### Connecting the microphone
 
-One INMP441, on these GPIOs:
+One INMP441 or ICS-43434, on these GPIOs:
 
-| INMP441 | ESP32 | ESP32-S3 | ESP32-C5 | ESP32-C6 |
+| Microphone | ESP32 | ESP32-S3 | ESP32-C5 | ESP32-C6 |
 | --- | --- | --- | --- | --- |
 | SCK (bit clock) | 26 | 4 | 8 | 18 |
 | WS (word select) | 25 | 5 | 9 | 19 |
@@ -71,9 +71,11 @@ One INMP441, on these GPIOs:
 | GND | GND | GND | GND | GND |
 | L/R | GND | GND | GND | GND |
 
-- **Other pins:** Change `bclk`, `ws` and `data` in the file of your board under `boards/`, then build and flash again. `mic list` shows the pins in use.
+- **ICS-43434:** Set `type = "ics43434"` in the file of your board under `boards/`, then build and flash again. Not tested on hardware yet.
+- **Other pins:** Change `bclk`, `ws` and `data` in the same file. `mic list` shows the pins in use.
 - **L/R:** GND selects the left channel, which the board files expect. An open L/R pin causes gaps.
 - **Test:** `mic level` shows whether the microphone works.
+- **Without a microphone:** `set mic0.source tone` plays a test tone of 1 kHz instead, through filters, gain, RTSP and browser. `set mic0.source mic` switches back.
 
 ### Listening
 

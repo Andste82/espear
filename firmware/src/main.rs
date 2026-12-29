@@ -7,7 +7,7 @@ use espear_firmware::{
     device::Device,
     internal_ram,
     live::Live,
-    microphone::{Inmp441, Microphone},
+    microphone::{I2sMic, Microphone},
     psram_size, rtsp,
     storage::Storage,
     terminal, web,
@@ -41,7 +41,7 @@ fn main() -> Result<()> {
     let settings = storage.settings();
     let sample_rate = settings.sample_rate();
     let (stream, input) = rtsp::stream(sample_rate, &settings.rtsp());
-    let driver = Inmp441::new(peripherals.i2s0, mic, sample_rate)?;
+    let driver = I2sMic::new(peripherals.i2s0, mic, sample_rate)?;
     let path = format!("/{}", mic.name);
     let live = Arc::new(Live::new(sample_rate));
     let browser = Arc::clone(&live);

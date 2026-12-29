@@ -6,7 +6,7 @@ psram = "none"
 
 [[mic]]
 name = "mic0"
-type = "inmp441"
+type = "inmp441" # or "ics43434"
 bclk = 18
 ws   = 19
 data = 20

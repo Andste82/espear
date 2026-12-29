@@ -7,7 +7,7 @@ psram_mode = "octal"
 
 [[mic]]
 name = "mic0"
-type = "inmp441"
+type = "inmp441" # or "ics43434"
 bclk = 4
 ws   = 5
 data = 6

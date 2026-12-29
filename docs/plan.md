@@ -109,7 +109,7 @@ pub trait MicDriver: Send {
 | TDM, several microphones on one line | no | yes | yes, [C5 up to 16 channels](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32c5/api-reference/peripherals/i2s.html) |
 | PDM with [conversion in the chip](https://docs.espressif.com/projects/esp-idf/en/v5.5.7/esp32/api-reference/peripherals/i2s.html) | yes | yes | no, only in software |
 
-These are the hardware limits. RAM may run out earlier. Version 1 includes the INMP441, as a single microphone and as a pair. TDM and PDM follow as additional drivers.
+These are the hardware limits. RAM may run out earlier. Version 1 includes the INMP441 and the ICS-43434, which sends [the same format](https://cdn.sparkfun.com/assets/a/9/c/9/1/DS-000069-ICS-43434-v1.2.pdf). The ICS-43434 is not tested on hardware yet. TDM and PDM follow as additional drivers.
 
 ## Operation
 
@@ -138,7 +138,7 @@ The console runs on UART0 at 115200 baud. In PuTTY, the "Serial" connection type
 | Group | Examples | Takes effect |
 | --- | --- | --- |
 | `wifi` | Name, password, device name, static IP | After `wifi connect` or a restart |
-| `mic0`, `mic1` | On or off, gain, high-pass and low-pass | Immediately |
+| `mic0`, `mic1` | On or off, microphone or test tone, gain, high-pass and low-pass | Immediately |
 | `audio` | Sample rate, buffer in ms | After a restart |
 | `rtsp` | Port, password, maximum clients | Password immediately, the rest after a restart |
 | `web` | Password, port, live audio on or off | Immediately, port after a restart |

@@ -9,6 +9,8 @@ use std::{f64::consts, fmt};
 pub struct MicSettings {
     /// Off means silence, listeners stay connected.
     pub enabled: bool,
+    /// Replaces the microphone, to test everything behind it.
+    pub test_tone: bool,
     pub gain_db: u32,
     /// In Hz, `None` for off
     pub highpass: Option<u32>,
@@ -48,6 +50,7 @@ const GAIN_BITS: u32 = 16;
 pub struct Processing {
     sample_rate: u32,
     settings: MicSettings,
+    test_tone: Option<TestTone>,
     highpass: Option<Filter>,
     lowpass: Option<Filter>,
     gain: i64,
@@ -58,6 +61,7 @@ impl Processing {
         Self {
             sample_rate,
             settings,
+            test_tone: settings.test_tone.then(|| TestTone::new(sample_rate)),
             highpass: settings
                 .highpass
                 .map(|cutoff| Filter::highpass(cutoff, sample_rate)),
@@ -79,8 +83,18 @@ impl Processing {
         if settings.lowpass != self.settings.lowpass {
             self.lowpass = new.lowpass;
         }
+        if settings.test_tone != self.settings.test_tone {
+            self.test_tone = new.test_tone;
+        }
         self.gain = new.gain;
         self.settings = settings;
+    }
+
+    /// Puts the test tone in place of the microphone if it is switched on.
+    pub fn replace_input(&mut self, input: &mut [i32]) {
+        if let Some(tone) = &mut self.test_tone {
+            input.fill_with(|| tone.next());
+        }
     }
 
     /// `output` has to be as long as `input`.
@@ -106,6 +120,36 @@ impl Processing {
 
 fn gain(db: u32) -> i64 {
     (10_f64.powf(f64::from(db) / 20.0) * f64::from(1 << GAIN_BITS)).round() as i64
+}
+
+/// 1 kHz with a peak of -35 dB, which becomes -20 dB with the default gain
+struct TestTone {
+    /// 10 ms, a whole number of periods at every sample rate
+    samples: Vec<i32>,
+    position: usize,
+}
+
+impl TestTone {
+    const FREQUENCY: f64 = 1000.0;
+    const PEAK_DB: f64 = -35.0;
+
+    fn new(sample_rate: u32) -> Self {
+        let size = 10_f64.powf(Self::PEAK_DB / 20.0) * f64::from(i32::MAX);
+        let step = consts::TAU * Self::FREQUENCY / f64::from(sample_rate);
+        // Shifted, because zeros would look like gaps in the signal.
+        let sample = |n| (((f64::from(n) + 0.25) * step).sin() * size) as i32;
+        let samples = (0..sample_rate / 100).map(sample);
+        Self {
+            samples: samples.collect(),
+            position: 0,
+        }
+    }
+
+    fn next(&mut self) -> i32 {
+        let sample = self.samples[self.position];
+        self.position = (self.position + 1) % self.samples.len();
+        sample
+    }
 }
 
 /// Butterworth filter of 8th order, 48 dB per octave
@@ -280,6 +324,7 @@ mod tests {
     const RATE: u32 = 48_000;
     const PLAIN: MicSettings = MicSettings {
         enabled: true,
+        test_tone: false,
         gain_db: 0,
         highpass: None,
         lowpass: None,
@@ -398,6 +443,7 @@ mod tests {
             for (highpass, lowpass) in [(20, 20_000), (2000, 1000)] {
                 let settings = MicSettings {
                     enabled: true,
+                    test_tone: false,
                     gain_db: 60,
                     highpass: Some(highpass),
                     lowpass: Some(lowpass),
@@ -405,6 +451,37 @@ mod tests {
                 // Panics on overflow in tests
                 run(settings, &input);
             }
+        }
+    }
+
+    #[test]
+    fn test_tone_replaces_the_microphone() {
+        let settings = MicSettings {
+            test_tone: true,
+            gain_db: 15,
+            ..PLAIN
+        };
+        for rate in [16_000, 32_000, 44_100, 48_000] {
+            let mut processing = Processing::new(rate, settings);
+            let mut input = vec![0; rate as usize];
+            // Blocks of any size must not interrupt the tone.
+            for block in input.chunks_mut(333) {
+                processing.replace_input(block);
+            }
+            let mut output = vec![0; input.len()];
+            processing.process(&input, &mut output);
+            let mut level = Level::default();
+            level.add(&input, &output);
+            assert_eq!(level.problem(), None);
+            assert_close(level.peak_db(), -20.0);
+            assert_close(level.average_db(), -23.0);
+            let rising = output.windows(2).filter(|w| w[0] < 0 && w[1] >= 0);
+            assert!((998..=1000).contains(&rising.count()), "{rate}");
+
+            processing.update(PLAIN);
+            let mut input = [7; 4];
+            processing.replace_input(&mut input);
+            assert_eq!(input, [7; 4]);
         }
     }
 

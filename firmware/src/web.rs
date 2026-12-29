@@ -344,6 +344,7 @@ fn status(device: &Device) -> Value {
             "peak": level.peak_db(),
             "tooLoud": level.is_too_loud(),
             "problem": level.problem(),
+            "testTone": device.with_settings(|settings| settings.mic0().test_tone),
         },
         "streams": streams.collect::<Vec<_>>(),
         "streamPassword": stream_password,

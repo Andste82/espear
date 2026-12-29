@@ -76,6 +76,9 @@ impl Console {
             Command::MicLevel => {
                 say!("Press any key to stop");
                 let mic = &self.0.mic;
+                if self.0.with_settings(|settings| settings.mic0().test_tone) {
+                    say!("This is the test tone, not the microphone: mic0.source = tone");
+                }
                 mic.take_level(Reader::Console);
                 terminal::show_live(LEVEL_INTERVAL, || {
                     format!("{}: {}", mic.name(), mic.take_level(Reader::Console))

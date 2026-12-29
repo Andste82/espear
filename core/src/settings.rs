@@ -97,6 +97,12 @@ pub static MIC0_ENABLED: Setting = Setting {
     default: "on",
     kind: Kind::OnOff,
 };
+pub static MIC0_SOURCE: Setting = Setting {
+    name: "mic0.source",
+    description: "mic for the microphone, tone for a test tone of 1 kHz",
+    default: "mic",
+    kind: Kind::Choice(&["mic", "tone"]),
+};
 pub static MIC0_GAIN: Setting = Setting {
     name: "mic0.gain",
     description: "Gain in dB, 0 to 60",
@@ -171,7 +177,7 @@ pub static WEB_LIVE: Setting = Setting {
 };
 
 /// The list that console and web server show.
-pub static ALL: [&Setting; 18] = [
+pub static ALL: [&Setting; 19] = [
     &WIFI_SSID,
     &WIFI_PASSWORD,
     &WIFI_HOSTNAME,
@@ -179,6 +185,7 @@ pub static ALL: [&Setting; 18] = [
     &WIFI_GATEWAY,
     &WIFI_DNS,
     &MIC0_ENABLED,
+    &MIC0_SOURCE,
     &MIC0_GAIN,
     &MIC0_HIGHPASS,
     &MIC0_LOWPASS,
@@ -380,6 +387,7 @@ impl Settings {
         let frequency = |setting| Some(self.number(setting)).filter(|&hz| hz > 0);
         MicSettings {
             enabled: self.get(&MIC0_ENABLED) == "on",
+            test_tone: self.get(&MIC0_SOURCE) == "tone",
             gain_db: self.number(&MIC0_GAIN),
             highpass: frequency(&MIC0_HIGHPASS),
             lowpass: frequency(&MIC0_LOWPASS),
@@ -532,6 +540,7 @@ mod tests {
         let mut settings = Settings::default();
         let mut expected = MicSettings {
             enabled: true,
+            test_tone: false,
             gain_db: 15,
             highpass: Some(100),
             lowpass: None,
@@ -540,7 +549,9 @@ mod tests {
         settings.set(&MIC0_HIGHPASS, "0").unwrap();
         settings.set(&MIC0_LOWPASS, "8000").unwrap();
         settings.set(&MIC0_ENABLED, "off").unwrap();
+        settings.set(&MIC0_SOURCE, "tone").unwrap();
         expected.enabled = false;
+        expected.test_tone = true;
         expected.highpass = None;
         expected.lowpass = Some(8000);
         assert_eq!(settings.mic0(), expected);

@@ -208,7 +208,8 @@ function showStatus(status) {
   const { mic, wifi, ram } = status;
   sampleRate = mic.rate;
   const text = mic.problem ?? `${Math.round(mic.average)} dB, peak ${Math.round(mic.peak)} dB`;
-  $("#level").textContent = `${mic.name}: ${text}${mic.tooLoud ? ", too loud, lower the gain" : ""}`;
+  const source = mic.testTone ? `${mic.name}, test tone instead of the microphone` : mic.name;
+  $("#level").textContent = `${source}: ${text}${mic.tooLoud ? ", too loud, lower the gain" : ""}`;
   $("#level").classList.toggle("warn", Boolean(mic.problem) || mic.tooLoud);
   $(".meter").classList.toggle("loud", mic.tooLoud);
   const filled = mic.problem ? 0 : Math.max(0, Math.min(100, 100 + mic.average / 0.6));

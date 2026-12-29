@@ -15,7 +15,7 @@ use esp_idf_svc::hal::{
 };
 use espear_core::{
     audio::{Level, MicDriver, MicError, MicSettings, Processing},
-    board::{Channel, Mic},
+    board::{Channel, Mic, MicType},
 };
 
 use crate::with_thread_name;
@@ -113,7 +113,8 @@ fn record(
         if let Some(settings) = lock(&shared.new_settings).take() {
             processing.update(settings);
         }
-        let (raw, finished) = (&raw[..count], &mut finished[..count]);
+        let (raw, finished) = (&mut raw[..count], &mut finished[..count]);
+        processing.replace_input(raw);
         processing.process(raw, finished);
         output(finished);
         let mut level = Level::default();
@@ -124,13 +125,14 @@ fn record(
     }
 }
 
-/// INMP441: 24 bits at the upper end of a 32-bit slot, standard I2S
-pub struct Inmp441 {
+/// Microphones with standard I2S that send 24 bits at the upper end of a 32-bit
+/// slot, which are all of `MicType` so far
+pub struct I2sMic {
     i2s: I2sDriver<'static, I2sRx>,
     sample_rate: u32,
 }
 
-impl Inmp441 {
+impl I2sMic {
     pub fn new(i2s: impl I2s + 'static, mic: &Mic, sample_rate: u32) -> Result<Self> {
         let buffers = config::Config::default()
             .dma_buffer_count(BUFFER_MS / BLOCK_MS)
@@ -139,14 +141,16 @@ impl Inmp441 {
             Channel::Left => config::StdSlotMask::Left,
             Channel::Right => config::StdSlotMask::Right,
         };
+        let format = match mic.kind {
+            MicType::Inmp441 | MicType::Ics43434 => config::StdSlotConfig::philips_slot_default(
+                config::DataBitWidth::Bits32,
+                config::SlotMode::Mono,
+            ),
+        };
         let config = config::StdConfig::new(
             buffers,
             config::StdClkConfig::from_sample_rate_hz(sample_rate),
-            config::StdSlotConfig::philips_slot_default(
-                config::DataBitWidth::Bits32,
-                config::SlotMode::Mono,
-            )
-            .slot_mode_mask(config::SlotMode::Mono, slot),
+            format.slot_mode_mask(config::SlotMode::Mono, slot),
             config::StdGpioConfig::default(),
         );
         // SAFETY: nothing else uses the microphone pins, xtask checks them for conflicts.
@@ -163,7 +167,7 @@ impl Inmp441 {
     }
 }
 
-impl MicDriver for Inmp441 {
+impl MicDriver for I2sMic {
     fn sample_rate(&self) -> u32 {
         self.sample_rate
     }
