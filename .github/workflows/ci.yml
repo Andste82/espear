@@ -37,7 +37,14 @@ jobs:
     name: Firmware (${{ matrix.board }})
     runs-on: ubuntu-latest
     # Same version as IDF_VERSION in .devcontainer/Dockerfile
-    container: espressif/idf:v6.1.1
+    container:
+      image: espressif/idf:v6.1.1
+      # Unused SDKs of the runner, see "Free disk space"
+      volumes:
+        - /usr/local/lib/android:/unused/android
+        - /usr/share/dotnet:/unused/dotnet
+        - /usr/share/swift:/unused/swift
+        - /usr/local/.ghcup:/unused/ghcup
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -48,6 +55,9 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
+      # The ESP-IDF image alone nearly fills the disk of the runner.
+      - name: Free disk space
+        run: df -h / && rm -rf /unused/*/* && df -h /
       - name: Install Rust, espflash and esp-emu
         run: .github/install-tools.sh
       - name: Clippy
