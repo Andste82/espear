@@ -8,7 +8,7 @@ ESPear is a Rust firmware that turns an ESP32, S3, C5 or C6 into a Wi-Fi microph
 
 The main decisions:
 
-- **Base:** Rust with `std` on ESP-IDF, as before. The RTSP server is a separate library.
+- **Base:** Rust with `std` on ESP-IDF, as before. The RTSP server is a separate library, [`rtsp-server-rs`](https://github.com/Andste82/rtsp-server-rs).
 - **One microphone, many listeners:** One thread reads the microphone exactly once and passes the audio to RTSP and the web server.
 - **Waterfall in the browser:** The browser computes the spectrum from the live audio. This costs the chip no extra RAM.
 - **One list for all settings:** Console and web server use the same list. A new setting appears in both automatically.
@@ -96,7 +96,7 @@ pub trait MicDriver: Send {
 }
 ```
 
-- **Connection to RTSP:** The audio thread writes finished samples into the library's input, for example for `/mic0`. This input is proposed in the [RTSP server plan](https://claude.ai/artifact/MLGGmQmf3wAZDWc2RZXVfc).
+- **Connection to RTSP:** The audio thread writes finished samples into the library's input, for example for `/mic0`. This input is part of the [RTSP server plan](https://github.com/Andste82/rtsp-server-rs/blob/main/docs/plan.md).
 - **Full resolution:** Filter and amplify first, then reduce to 16 bits. `esp-rtsp-rs` does it the other way round, which loses quiet sounds.
 - **Sample rate:** configurable per microphone, 48 kHz by default. The chip supplies the microphone clock directly, so version 1 needs no resampler. Two microphones on the same I²S unit share the clock and therefore the rate. When the rate changes, the stream restarts briefly and listeners reconnect.
 - **Computing load:** C5 and C6 have no floating-point unit. The filters use integer math there.
