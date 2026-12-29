@@ -1,0 +1,5 @@
+# For core and xtask. `cargo xtask build` selects the toolchain of the chip.
+[toolchain]
+channel = "1.101.0"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

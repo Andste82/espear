@@ -1,0 +1,13 @@
+# ESP32-S3 with 8 MB of octal PSRAM, for example ESP32-S3-DevKitC-1-N8R8.
+# The microphone pins are a suggestion, adjust them to your wiring.
+chip  = "esp32s3"
+flash = "8MB"
+psram = "8MB"
+psram_mode = "octal"
+
+[[mic]]
+name = "mic0"
+type = "inmp441"
+bclk = 4
+ws   = 5
+data = 6

@@ -1,0 +1,7 @@
+[alias]
+xtask = "run --quiet --package xtask --"
+
+[target.'cfg(target_os = "espidf")']
+linker = "ldproxy"
+# ESP-IDF 6 uses 64-bit time and picolibc, the libc crate has to know both.
+rustflags = ["--cfg", "espidf_time64", "--cfg", "espidf_picolibc"]

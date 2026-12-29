@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  host:
+    name: Core and xtask (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+      # rust-toolchain.toml selects the version
+      - run: rustup toolchain install
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo xtask check
+
+  firmware:
+    name: Firmware (${{ matrix.board }})
+    runs-on: ubuntu-latest
+    # Same version as IDF_VERSION in .devcontainer/Dockerfile
+    container: espressif/idf:v6.1.1
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        board: [esp32, esp32s3, esp32c5, esp32c6]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust, espflash and esp-emu
+        run: .github/install-tools.sh
+      - name: Clippy
+        run: . /opt/ci-env.sh && cargo xtask clippy --board ${{ matrix.board }}
+      - name: Build and start in the emulator
+        run: . /opt/ci-env.sh && cargo xtask emulate --board ${{ matrix.board }} --exit-on "ESPear ready" --timeout 60s

@@ -2,7 +2,7 @@
 
 ESP32 firmware in Rust: a Wi-Fi microphone with an RTSP stream, a UART console and a web interface.
 
-**Status:** planning, there is no firmware code yet.
+**Status:** foundation of milestone 1. The firmware starts, reports its board, PSRAM and free RAM, and does nothing else yet.
 
 Target chips: ESP32 (classic, also without PSRAM), ESP32-S3, ESP32-C5 and ESP32-C6.
 
@@ -18,3 +18,20 @@ The [dev container](.devcontainer/Dockerfile) has everything needed for all four
 
 - **Serial ports:** Boards appear as `/dev/ttyUSB0` or `/dev/ttyACM0`, also when plugged in later. Open the console with `picocom -b 115200 /dev/ttyUSB0`. On Windows, the board first has to be passed to WSL 2 with [usbipd-win](https://learn.microsoft.com/windows/wsl/connect-usb).
 - **Toolchains:** `cargo +esp` builds for ESP32 and ESP32-S3, the pinned nightly builds for ESP32-C5 and ESP32-C6.
+
+## Building
+
+Run these commands inside the dev container:
+
+```sh
+cargo xtask check                                # check all board files
+cargo xtask build --board esp32s3                # build the firmware
+cargo xtask flash --board esp32s3 --port /dev/ttyUSB0   # build, flash, open the console
+cargo xtask emulate --board esp32s3              # build and run without a board
+cargo test                                       # tests of core and xtask, no chip needed
+```
+
+Each file in [`boards/`](boards) describes one circuit board. For your own board, copy the profile of the chip, for example to `boards/my-s3.toml`, and build with `--board my-s3`. The microphone pins in the profiles are only suggestions.
+
+- **First build:** It also compiles ESP-IDF and takes several minutes. Each board has its own directory under `target/boards`, so switching between boards stays fast.
+- **Layout:** `core` holds everything that runs without hardware, `firmware` the part for the chips, `xtask` the commands above.

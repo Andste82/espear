@@ -1,0 +1,12 @@
+# Classic ESP32 without PSRAM, for example ESP32-DevKitC with WROOM-32.
+# The microphone pins are a suggestion, adjust them to your wiring.
+chip  = "esp32"
+flash = "4MB"
+psram = "none"
+
+[[mic]]
+name = "mic0"
+type = "inmp441"
+bclk = 26
+ws   = 25
+data = 33

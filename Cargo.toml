@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = ["core", "firmware", "xtask"]
+# The firmware only builds for the chips, through `cargo xtask build`.
+default-members = ["core", "xtask"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1

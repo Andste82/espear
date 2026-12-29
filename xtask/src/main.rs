@@ -1,0 +1,289 @@
+//! Builds, flashes and emulates the firmware for a board from `boards/`.
+
+mod board;
+mod chip;
+
+use std::{
+    env, fs,
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
+
+use anyhow::{ensure, Context, Result};
+use clap::{Args, Parser, Subcommand};
+
+use crate::board::Board;
+
+#[derive(Parser)]
+#[command(name = "cargo xtask", about = "Builds and flashes ESPear")]
+struct Cli {
+    #[command(subcommand)]
+    task: Task,
+}
+
+#[derive(Subcommand)]
+enum Task {
+    /// Check all board files
+    Check,
+    /// Build the firmware
+    Build(BoardArg),
+    /// Run clippy on the firmware, warnings are errors
+    Clippy(BoardArg),
+    /// Build, flash and open the serial console
+    Flash {
+        #[command(flatten)]
+        board: BoardArg,
+        /// Serial port, for example COM5 or /dev/ttyUSB0
+        #[arg(long)]
+        port: Option<String>,
+    },
+    /// Build and run in the emulator esp-emu
+    Emulate {
+        #[command(flatten)]
+        board: BoardArg,
+        /// Succeed as soon as the console shows this text, fail if it never does
+        #[arg(long, requires = "timeout")]
+        exit_on: Option<String>,
+        /// Stop after this time, for example 60s
+        #[arg(long)]
+        timeout: Option<String>,
+        /// More options for esp-emu
+        #[arg(last = true)]
+        extra: Vec<String>,
+    },
+}
+
+#[derive(Args)]
+struct BoardArg {
+    /// Name of a file in boards/, without .toml
+    #[arg(long)]
+    board: String,
+}
+
+fn main() -> Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .context("xtask has no parent directory")?;
+    let boards = root.join("boards");
+    let load = |arg: &BoardArg| -> Result<Firmware> {
+        Ok(Firmware {
+            root,
+            board: Board::load(&boards, &arg.board)?,
+        })
+    };
+
+    match Cli::parse().task {
+        Task::Check => {
+            for name in board::names(&boards)? {
+                Board::load(&boards, &name)?;
+                println!("{name}: ok");
+            }
+            Ok(())
+        }
+        Task::Build(board) => {
+            let elf = load(&board)?.build()?;
+            println!("{}", elf.display());
+            Ok(())
+        }
+        Task::Clippy(board) => load(&board)?.cargo("clippy", &["--", "-D", "warnings"]),
+        Task::Flash { board, port } => load(&board)?.flash(port.as_deref()),
+        Task::Emulate {
+            board,
+            exit_on,
+            timeout,
+            extra,
+        } => load(&board)?.emulate(exit_on.as_deref(), timeout.as_deref(), &extra),
+    }
+}
+
+struct Firmware<'a> {
+    root: &'a Path,
+    board: Board,
+}
+
+impl Firmware<'_> {
+    /// Every board has its own directory, so switching boards does not rebuild ESP-IDF.
+    fn target_dir(&self) -> PathBuf {
+        self.root.join("target/boards").join(&self.board.name)
+    }
+
+    fn output_dir(&self) -> PathBuf {
+        self.target_dir()
+            .join(self.board.chip.target())
+            .join("release")
+    }
+
+    fn cargo(&self, subcommand: &str, extra: &[&str]) -> Result<()> {
+        ensure!(
+            env::var_os("IDF_PATH").is_some(),
+            "ESP-IDF is not active, use the dev container or run its export script first"
+        );
+        let target_dir = self.target_dir();
+        fs::create_dir_all(&target_dir)?;
+        let board_rs = target_dir.join("board.rs");
+        let board_sdkconfig = target_dir.join("sdkconfig.board");
+        write_if_changed(&board_rs, &self.board.rust_source())?;
+        write_if_changed(&board_sdkconfig, &self.board.sdkconfig())?;
+
+        let mut sdkconfigs = self
+            .root
+            .join("firmware/sdkconfig.defaults")
+            .into_os_string();
+        sdkconfigs.push(";");
+        sdkconfigs.push(&board_sdkconfig);
+
+        let chip = self.board.chip;
+        let mut command = Command::new("rustup");
+        command
+            .args(["run", chip.toolchain(), "cargo", subcommand])
+            .args(["--package", "espear-firmware", "--release"])
+            .args(["--target", chip.target()])
+            .arg("--target-dir")
+            .arg(&target_dir)
+            .arg("-Zbuild-std=std,panic_abort")
+            .args(extra)
+            .current_dir(self.root)
+            .env("MCU", chip.name())
+            .env("ESPEAR_BOARD_RS", &board_rs)
+            .env("ESP_IDF_SDKCONFIG_DEFAULTS", sdkconfigs)
+            .env("ESP_IDF_SYS_ROOT_CRATE", "espear-firmware")
+            .env("ESP_IDF_TOOLS_INSTALL_DIR", "fromenv")
+            .env("CARGO_WORKSPACE_DIR", self.root);
+        run(&mut command)
+    }
+
+    fn build(&self) -> Result<PathBuf> {
+        self.cargo("build", &[])?;
+        Ok(self.output_dir().join("espear"))
+    }
+
+    /// espflash with chip, flash size and the bootloader and partition table of this build
+    fn espflash(&self, subcommand: &str) -> Command {
+        let output = self.output_dir();
+        let mut command = Command::new("espflash");
+        command
+            .args([subcommand, "--skip-update-check"])
+            .args(["--chip", self.board.chip.name()])
+            .args(["--flash-size", &format!("{}mb", self.board.flash_mb)])
+            .arg("--bootloader")
+            .arg(output.join("bootloader.bin"))
+            .arg("--partition-table")
+            .arg(output.join("partition-table.bin"));
+        command
+    }
+
+    fn flash(&self, port: Option<&str>) -> Result<()> {
+        let elf = self.build()?;
+        let mut command = self.espflash("flash");
+        if let Some(port) = port {
+            command.args(["--port", port]);
+        }
+        run(command.arg("--monitor").arg(elf))
+    }
+
+    fn emulate(
+        &self,
+        exit_on: Option<&str>,
+        timeout: Option<&str>,
+        extra: &[String],
+    ) -> Result<()> {
+        let elf = self.build()?;
+        let image = self.target_dir().join("flash.bin");
+        run(self
+            .espflash("save-image")
+            .arg("--merge")
+            .arg(elf)
+            .arg(&image))?;
+
+        let mut command = Command::new("esp-emu");
+        command
+            .args(["--chip", self.board.chip.name()])
+            .arg("--firmware")
+            .arg(&image);
+        if self.board.psram_mb > 0 {
+            command.args(["--psram-size", &format!("{}M", self.board.psram_mb)]);
+        }
+        if let Some(timeout) = timeout {
+            command.args(["--timeout", timeout]);
+        }
+        command.args(extra);
+        match exit_on {
+            Some(text) => run_until(command.args(["--exit-on", text]), text),
+            None => run(&mut command),
+        }
+    }
+}
+
+/// Keeps the time stamp of unchanged files, so cargo does not rebuild.
+fn write_if_changed(path: &Path, content: &str) -> Result<()> {
+    if fs::read_to_string(path).is_ok_and(|old| old == content) {
+        return Ok(());
+    }
+    fs::write(path, content).with_context(|| format!("cannot write {}", path.display()))
+}
+
+fn run(command: &mut Command) -> Result<()> {
+    let program = command.get_program().to_string_lossy().into_owned();
+    let status = command
+        .status()
+        .with_context(|| format!("cannot start {program}, is it installed?"))?;
+    ensure!(status.success(), "{program} failed: {status}");
+    Ok(())
+}
+
+/// Runs the emulator and fails if its output never contains `text`. The exit
+/// code does not tell, because esp-emu also reports success after a timeout.
+fn run_until(command: &mut Command, text: &str) -> Result<()> {
+    let mut child = command
+        .stdout(Stdio::piped())
+        .spawn()
+        .context("cannot start esp-emu, is it installed?")?;
+    let output = child.stdout.take().context("esp-emu has no output")?;
+    let found = copy_and_search(output, io::stdout().lock(), text)?;
+    let status = child.wait()?;
+    ensure!(status.success(), "esp-emu failed: {status}");
+    ensure!(found, "the console never showed {text:?}");
+    Ok(())
+}
+
+/// Copies everything and tells whether `text` was in it.
+fn copy_and_search(mut from: impl Read, mut to: impl Write, text: &str) -> io::Result<bool> {
+    let text = text.as_bytes();
+    let mut found = text.is_empty();
+    let mut buffer = [0; 4096];
+    // Unsearched end of the previous chunk, the text may continue in the next one.
+    let mut tail = Vec::new();
+    loop {
+        let len = from.read(&mut buffer)?;
+        if len == 0 {
+            return Ok(found);
+        }
+        to.write_all(&buffer[..len])?;
+        to.flush()?;
+        if !found {
+            tail.extend_from_slice(&buffer[..len]);
+            found = tail.windows(text.len()).any(|window| window == text);
+            let keep = tail.len().min(text.len() - 1);
+            tail.drain(..tail.len() - keep);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_is_found_across_chunks() {
+        let output = b"boot: ESPear ".chain(&b"ready\n"[..]);
+        let mut copy = Vec::new();
+        assert!(copy_and_search(output, &mut copy, "ESPear ready").unwrap());
+        assert_eq!(copy, b"boot: ESPear ready\n");
+    }
+
+    #[test]
+    fn missing_text_is_noticed() {
+        assert!(!copy_and_search(&b"ESPear read"[..], io::sink(), "ESPear ready").unwrap());
+    }
+}
