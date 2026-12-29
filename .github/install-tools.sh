@@ -20,7 +20,7 @@ download rustup-init "https://static.rust-lang.org/rustup/archive/$(arg RUSTUP_V
 echo "$(arg RUSTUP_SHA256_X86_64)  $tmp/rustup-init" | sha256sum -c -
 chmod +x "$tmp/rustup-init"
 "$tmp/rustup-init" -y --no-modify-path --profile minimal --default-toolchain "$(arg RUST_VERSION)"
-rustup toolchain install "$(arg RUST_NIGHTLY)" --profile minimal --component rust-src --component clippy
+rustup toolchain install "$(arg RUST_NIGHTLY)" --profile minimal --component rust-src --component rustfmt --component clippy
 
 esp_rs=https://github.com/esp-rs
 download espup "$esp_rs/espup/releases/download/v$(arg ESPUP_VERSION)/espup-$target"
