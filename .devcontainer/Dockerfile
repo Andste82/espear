@@ -49,7 +49,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # ESP-IDF with the compilers for all four chips.
-ARG IDF_VERSION=v6.0.3
+ARG IDF_VERSION=v6.1.1
 ENV IDF_PATH=/opt/esp-idf
 ENV IDF_TOOLS_PATH=/opt/espressif
 RUN git clone --depth 1 --recursive --shallow-submodules --branch $IDF_VERSION \
@@ -58,12 +58,13 @@ RUN git clone --depth 1 --recursive --shallow-submodules --branch $IDF_VERSION \
     && rm -rf $IDF_TOOLS_PATH/dist
 
 # Rust: stable for the host (core, xtask), nightly with rust-src for the RISC-V
-# chips, whose std is built from source (build-std).
+# chips, whose std is built from source (build-std). Newer nightlies cannot build
+# std for ESP-IDF yet, see rust-lang/rust#164555.
 ARG RUSTUP_VERSION=1.29.4
 ARG RUSTUP_SHA256_X86_64=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
 ARG RUSTUP_SHA256_AARCH64=62688ed6e38d7331725d3d7d6029811188350be85d74f07f6edf22929a8a9125
 ARG RUST_VERSION=1.101.0
-ARG RUST_NIGHTLY=nightly-2026-12-22
+ARG RUST_NIGHTLY=nightly-2026-10-19
 RUN arch="$(uname -m)" \
     && case "$arch" in \
          x86_64) sha="$RUSTUP_SHA256_X86_64" ;; \
