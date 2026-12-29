@@ -18,6 +18,7 @@ pub enum Command<'a> {
     WifiConnect,
     MicList,
     MicLevel,
+    RtspStatus,
     Memory,
     Log(LevelFilter),
     Reboot,
@@ -35,6 +36,7 @@ wifi status          Show connection and IP address
 wifi connect         Connect with the current settings
 mic list             Show microphones
 mic level            Show the live level until a key is pressed
+rtsp status          Show address, listeners and lost packets
 mem                  Show free RAM and unused stack
 log <level>          Set logging to off, error, warn, info, debug or trace
 reboot               Restart
@@ -91,6 +93,8 @@ pub fn parse(line: &str) -> Result<Option<Command<'_>>, CommandError<'_>> {
             ("mic", "list") => Command::MicList,
             ("mic", "level") => Command::MicLevel,
             ("mic", _) => return Err(CommandError::Usage("mic list | level")),
+            ("rtsp", "status") => Command::RtspStatus,
+            ("rtsp", _) => return Err(CommandError::Usage("rtsp status")),
             ("mem", "") => Command::Memory,
             ("log", level) => Command::Log(level.parse().map_err(|_| {
                 CommandError::Usage("log off | error | warn | info | debug | trace")

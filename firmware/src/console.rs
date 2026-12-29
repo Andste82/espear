@@ -9,11 +9,12 @@ use espear_core::{
     reconnect::State,
     settings::{self, Setting},
 };
+use rtsp_server::ServerHandle;
 
 use crate::{
     internal_ram,
     microphone::Microphone,
-    say,
+    rtsp, say,
     storage::{self, Storage},
     terminal,
     wifi::Wifi,
@@ -26,6 +27,8 @@ pub struct Console {
     pub storage: Storage,
     pub wifi: Wifi,
     pub mic: Microphone,
+    /// `None` if the server could not start
+    pub rtsp: Option<ServerHandle>,
 }
 
 impl Console {
@@ -89,6 +92,7 @@ impl Console {
                     format!("{}: {}", self.mic.name(), self.mic.take_level())
                 });
             }
+            Command::RtspStatus => self.rtsp_status(),
             Command::Memory => memory(),
             Command::Log(level) => {
                 terminal::set_log_level(level);
@@ -131,13 +135,18 @@ impl Console {
         };
         self.storage.set(setting, value)?;
         let settings = self.storage.settings();
+        let used_at_once = setting.group() == "mic0" || *setting == settings::RTSP_PASSWORD;
         let hint = match setting.group() {
+            _ if used_at_once => "",
             "wifi" => ", used after: wifi connect",
-            _ => "",
+            _ => ", used after: reboot",
         };
         say!("{} = {}{hint}", setting.name, settings.display(setting));
         if setting.group() == "mic0" {
             self.mic.update(settings.mic0());
+        }
+        if let (Some(server), true) = (&self.rtsp, *setting == settings::RTSP_PASSWORD) {
+            server.set_password(rtsp::password(&settings.rtsp()));
         }
         Ok(())
     }
@@ -184,6 +193,31 @@ impl Console {
         }
         if let Some(ip) = self.wifi.ip() {
             say!("Address: {ip}");
+        }
+    }
+
+    fn rtsp_status(&self) {
+        let Some(server) = &self.rtsp else {
+            say!("Not running, see the messages after the last restart");
+            return;
+        };
+        let port = server.address().port();
+        let host = match self.wifi.ip() {
+            Some(ip) => ip.to_string(),
+            None => "<offline>".to_owned(),
+        };
+        for stream in server.status() {
+            say!(
+                "rtsp://{host}:{port}{}  listeners: {}, lost packets: {}",
+                stream.path,
+                stream.clients,
+                stream.dropped_packets
+            );
+        }
+        if self.storage.settings().rtsp().password_hash.is_some() {
+            say!("Password set, user name {}", rtsp::USER);
+        } else {
+            say!("No password, everybody in the network can listen");
         }
     }
 }

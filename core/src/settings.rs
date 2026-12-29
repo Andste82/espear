@@ -4,6 +4,7 @@ use std::{collections::BTreeMap, error::Error, fmt, net::Ipv4Addr, str::FromStr}
 
 use crate::{
     audio::MicSettings,
+    rtsp::{self, RtspSettings},
     wifi::{Address, WifiConfig},
 };
 
@@ -21,6 +22,8 @@ pub struct Setting {
 pub enum Kind {
     WifiName,
     WifiPassword,
+    /// Password of this device. Only its hash is stored.
+    Password,
     DeviceName,
     OnOff,
     /// Whole number in this range
@@ -28,6 +31,8 @@ pub enum Kind {
         min: u32,
         max: u32,
     },
+    /// One of these values
+    Choice(&'static [&'static str]),
     /// Frequency in Hz in this range, or 0 for off
     Frequency {
         min: u32,
@@ -104,8 +109,39 @@ pub static MIC0_LOWPASS: Setting = Setting {
     },
 };
 
+pub static AUDIO_RATE: Setting = Setting {
+    name: "audio.rate",
+    description: "Samples per second: 16000, 32000, 44100 or 48000",
+    default: "48000",
+    kind: Kind::Choice(&["16000", "32000", "44100", "48000"]),
+};
+pub static AUDIO_BUFFER: Setting = Setting {
+    name: "audio.buffer",
+    description: "Audio kept for slow listeners in ms, 40 to 400, costs RAM",
+    default: "200",
+    kind: Kind::Number { min: 40, max: 400 },
+};
+pub static RTSP_PASSWORD: Setting = Setting {
+    name: "rtsp.password",
+    description: "Password of the stream, user name espear, empty for none",
+    default: "",
+    kind: Kind::Password,
+};
+pub static RTSP_PORT: Setting = Setting {
+    name: "rtsp.port",
+    description: "Port of the stream",
+    default: "8554",
+    kind: Kind::Number { min: 1, max: 65535 },
+};
+pub static RTSP_CLIENTS: Setting = Setting {
+    name: "rtsp.clients",
+    description: "Listeners at the same time, 1 to 4, each one costs RAM",
+    default: "2",
+    kind: Kind::Number { min: 1, max: 4 },
+};
+
 /// The list that console and web server show.
-pub static ALL: [&Setting; 10] = [
+pub static ALL: [&Setting; 15] = [
     &WIFI_SSID,
     &WIFI_PASSWORD,
     &WIFI_HOSTNAME,
@@ -116,6 +152,11 @@ pub static ALL: [&Setting; 10] = [
     &MIC0_GAIN,
     &MIC0_HIGHPASS,
     &MIC0_LOWPASS,
+    &AUDIO_RATE,
+    &AUDIO_BUFFER,
+    &RTSP_PASSWORD,
+    &RTSP_PORT,
+    &RTSP_CLIENTS,
 ];
 
 pub fn find(name: &str) -> Option<&'static Setting> {
@@ -130,7 +171,7 @@ impl Setting {
 
     /// Secret values are never shown.
     pub fn is_secret(&self) -> bool {
-        self.kind == Kind::WifiPassword
+        matches!(self.kind, Kind::WifiPassword | Kind::Password)
     }
 
     pub fn check(&self, value: &str) -> Result<(), InvalidValue> {
@@ -143,6 +184,10 @@ impl Setting {
         let (ok, expected) = match self.kind {
             Kind::WifiName => (value.len() <= 32, "at most 32 bytes"),
             Kind::WifiPassword => (is_wifi_password(value), "8 to 63 characters, or empty"),
+            Kind::Password => (
+                value.is_empty() || (value.is_ascii() && (4..=63).contains(&value.len())),
+                "4 to 63 characters without umlauts, or empty",
+            ),
             Kind::DeviceName => (
                 is_device_name(value),
                 "1 to 30 letters, digits and hyphens, no hyphen at the ends",
@@ -151,6 +196,10 @@ impl Setting {
             Kind::Number { min, max } => {
                 range = format!("a number from {min} to {max}");
                 (number().is_some_and(|n| (min..=max).contains(&n)), &*range)
+            }
+            Kind::Choice(values) => {
+                range = values.join(", ");
+                (values.contains(&value), &*range)
             }
             Kind::Frequency { min, max } => {
                 range = format!("a frequency from {min} to {max}, or 0 for off");
@@ -264,13 +313,33 @@ impl Settings {
         }
     }
 
+    /// `set` accepts only valid numbers.
+    fn number(&self, setting: &Setting) -> u32 {
+        self.get(setting).parse().unwrap_or(0)
+    }
+
+    /// In Hz
+    pub fn sample_rate(&self) -> u32 {
+        self.number(&AUDIO_RATE)
+    }
+
+    pub fn rtsp(&self) -> RtspSettings {
+        let password = self.get(&RTSP_PASSWORD);
+        RtspSettings {
+            port: self.number(&RTSP_PORT) as u16,
+            clients: self.number(&RTSP_CLIENTS) as usize,
+            buffer_ms: self.number(&AUDIO_BUFFER) as u16,
+            // A damaged hash must lock the stream instead of opening it.
+            password_hash: (!password.is_empty())
+                .then(|| rtsp::parse_hash(password).unwrap_or_default()),
+        }
+    }
+
     pub fn mic0(&self) -> MicSettings {
-        // `set` accepts only valid numbers.
-        let number = |setting| self.get(setting).parse().unwrap_or(0);
-        let frequency = |setting| Some(number(setting)).filter(|&hz| hz > 0);
+        let frequency = |setting| Some(self.number(setting)).filter(|&hz| hz > 0);
         MicSettings {
             enabled: self.get(&MIC0_ENABLED) == "on",
-            gain_db: number(&MIC0_GAIN),
+            gain_db: self.number(&MIC0_GAIN),
             highpass: frequency(&MIC0_HIGHPASS),
             lowpass: frequency(&MIC0_LOWPASS),
         }
@@ -315,7 +384,10 @@ mod tests {
 
     #[test]
     fn values_are_checked() {
-        let cases: [(&Setting, &[&str], &[&str]); 8] = [
+        let cases: [(&Setting, &[&str], &[&str]); 11] = [
+            (&AUDIO_RATE, &["16000", "48000"], &["", "8000", "48 000"]),
+            (&RTSP_PORT, &["1", "65535"], &["0", "65536"]),
+            (&RTSP_PASSWORD, &["", "1234"], &["123", "pässword"]),
             (&MIC0_ENABLED, &["on", "off"], &["", "1", "On"]),
             (
                 &MIC0_GAIN,
@@ -387,6 +459,27 @@ mod tests {
         assert_eq!(settings.display(&WIFI_PASSWORD), "(empty)");
         settings.set(&WIFI_PASSWORD, "topsecret").unwrap();
         assert_eq!(settings.display(&WIFI_PASSWORD), "(hidden)");
+    }
+
+    #[test]
+    fn rtsp_follows_the_settings() {
+        let mut settings = Settings::default();
+        let mut expected = RtspSettings {
+            port: 8554,
+            clients: 2,
+            buffer_ms: 200,
+            password_hash: None,
+        };
+        assert_eq!(settings.rtsp(), expected);
+        let hash = [0xab; 16];
+        let text = rtsp::format_hash(&hash);
+        settings.set(&RTSP_PASSWORD, &text).unwrap();
+        expected.password_hash = Some(hash);
+        assert_eq!(settings.rtsp(), expected);
+        assert_eq!(settings.display(&RTSP_PASSWORD), "(hidden)");
+        // Never open by mistake
+        settings.set(&RTSP_PASSWORD, "damaged").unwrap();
+        assert!(settings.rtsp().password_hash.is_some());
     }
 
     #[test]

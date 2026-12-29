@@ -63,6 +63,8 @@ impl Processing {
                 .map(|cutoff| Filter::highpass(cutoff, sample_rate)),
             lowpass: settings
                 .lowpass
+                // Close to half the sample rate there is nothing left to remove.
+                .filter(|cutoff| cutoff * 20 < sample_rate * 9)
                 .map(|cutoff| Filter::lowpass(cutoff, sample_rate)),
             gain: gain(settings.gain_db),
         }
@@ -312,6 +314,18 @@ mod tests {
         assert_close(peak(lowpass, &tone(4000.0, -6.0)), -9.0);
         assert_close(peak(lowpass, &tone(400.0, -6.0)), -6.0);
         assert!(peak(lowpass, &tone(16_000.0, -6.0)) < -30.0);
+    }
+
+    #[test]
+    fn lowpass_beyond_the_sample_rate_is_off() {
+        let settings = MicSettings {
+            lowpass: Some(20_000),
+            ..PLAIN
+        };
+        let input = tone(1000.0, -20.0);
+        let mut output = vec![0; input.len()];
+        Processing::new(16_000, settings).process(&input, &mut output);
+        assert_eq!(output, run(PLAIN, &input));
     }
 
     #[test]

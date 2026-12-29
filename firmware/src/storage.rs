@@ -5,7 +5,13 @@ use esp_idf_svc::{
     nvs::{EspDefaultNvsPartition, EspNvs, NvsDefault},
     sys::{self, esp},
 };
-use espear_core::settings::{self, Setting, Settings};
+use espear_core::{
+    rtsp::format_hash,
+    settings::{self, Kind, Setting, Settings},
+};
+use rtsp_server::Password;
+
+use crate::rtsp;
 
 pub struct Storage {
     flash: EspNvs<NvsDefault>,
@@ -35,9 +41,17 @@ impl Storage {
         &self.settings
     }
 
-    /// Checks the value, then stores it.
+    /// Checks the value, then stores it. Of the device's own passwords only
+    /// the hash is kept.
     pub fn set(&mut self, setting: &'static Setting, value: &str) -> Result<()> {
         setting.check(value)?;
+        let hash;
+        let value = if setting.kind == Kind::Password && !value.is_empty() {
+            hash = format_hash(&Password::new(rtsp::USER, value).hash());
+            &hash
+        } else {
+            value
+        };
         if value == setting.default {
             self.flash.remove(setting.name)?;
         } else {

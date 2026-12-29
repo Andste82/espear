@@ -58,5 +58,5 @@ jobs:
         run: .github/install-tools.sh
       - name: Clippy
         run: . /opt/ci-env.sh && cargo xtask clippy --board ${{ matrix.board }}
-      - name: Enter the Wi-Fi in the emulator and connect after a restart
+      - name: Set up in the emulator, restart and play the stream
         run: . /opt/ci-env.sh && cargo xtask emulator-test --board ${{ matrix.board }}

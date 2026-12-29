@@ -12,12 +12,13 @@ use esp_idf_svc::hal::{
     delay::TickType,
     gpio::AnyIOPin,
     i2s::{config, I2s, I2sDriver, I2sRx},
-    task::thread::ThreadSpawnConfiguration,
 };
 use espear_core::{
     audio::{Level, MicDriver, MicError, MicSettings, Processing},
     board::{Channel, Mic},
 };
+
+use crate::with_thread_name;
 
 /// The chip collects this much while the thread is busy.
 const BUFFER_MS: u32 = 40;
@@ -41,28 +42,23 @@ struct Shared {
 }
 
 impl Microphone {
+    /// `output` gets the finished samples and must not wait.
     pub fn start(
         name: &'static str,
         driver: impl MicDriver + 'static,
         settings: MicSettings,
+        output: impl FnMut(&[i16]) + Send + 'static,
     ) -> Result<Self> {
         let shared = Arc::new(Shared {
             new_settings: Mutex::new(None),
             level: Mutex::default(),
         });
         let target = Arc::clone(&shared);
-        let normal = ThreadSpawnConfiguration::default();
-        ThreadSpawnConfiguration {
-            name: Some(c"audio"),
-            priority: PRIORITY,
-            ..Default::default()
-        }
-        .set()?;
-        let thread = thread::Builder::new()
-            .stack_size(STACK)
-            .spawn(move || record(name, driver, settings, &target));
-        normal.set()?;
-        thread?;
+        with_thread_name(c"audio", PRIORITY, || {
+            thread::Builder::new()
+                .stack_size(STACK)
+                .spawn(move || record(name, driver, settings, output, &target))
+        })??;
         Ok(Self { name, shared })
     }
 
@@ -85,7 +81,13 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn record(name: &str, mut driver: impl MicDriver, settings: MicSettings, shared: &Shared) {
+fn record(
+    name: &str,
+    mut driver: impl MicDriver,
+    settings: MicSettings,
+    mut output: impl FnMut(&[i16]),
+    shared: &Shared,
+) {
     let sample_rate = driver.sample_rate();
     let block = (sample_rate * BLOCK_MS / 1000) as usize;
     let mut raw = vec![0; block];
@@ -105,6 +107,7 @@ fn record(name: &str, mut driver: impl MicDriver, settings: MicSettings, shared:
         }
         let (raw, finished) = (&raw[..count], &mut finished[..count]);
         processing.process(raw, finished);
+        output(finished);
         lock(&shared.level).add(raw, finished);
     }
 }

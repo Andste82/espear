@@ -98,7 +98,7 @@ pub trait MicDriver: Send {
 
 - **Connection to RTSP:** The audio thread writes finished samples into the library's input, for example for `/mic0`. This input is part of the [RTSP server plan](https://github.com/Andste82/rtsp-server-rs/blob/main/docs/plan.md).
 - **Full resolution:** Filter and amplify first, then reduce to 16 bits. `esp-rtsp-rs` does it the other way round, which loses quiet sounds.
-- **Sample rate:** configurable per microphone, 48 kHz by default. The chip supplies the microphone clock directly, so version 1 needs no resampler. Two microphones on the same I²S unit share the clock and therefore the rate. When the rate changes, the stream restarts briefly and listeners reconnect.
+- **Sample rate:** configurable per microphone, 48 kHz by default. The chip supplies the microphone clock directly, so version 1 needs no resampler. Two microphones on the same I²S unit share the clock and therefore the rate. A new rate takes effect after a restart of the device, which takes about 5 seconds.
 - **Computing load:** C5 and C6 have no floating-point unit. The filters use integer math there.
 
 | Microphone type | ESP32 | S3 | C5 and C6 |
@@ -137,7 +137,7 @@ The console runs on UART0 at 115200 baud. In PuTTY, the "Serial" connection type
 | --- | --- | --- |
 | `wifi` | Name, password, device name, static IP | After `wifi connect` or a restart |
 | `mic0`, `mic1` | On or off, gain, high-pass and low-pass | Immediately |
-| `audio` | Sample rate per microphone, buffer in ms | After a brief stream restart |
+| `audio` | Sample rate, buffer in ms | After a restart |
 | `rtsp` | Port, password, maximum clients | Password immediately, the rest after a restart |
 | `web` | Password, live audio on or off | Immediately |
 
@@ -218,6 +218,7 @@ Most tests run without a board. Real hardware is still needed for Wi-Fi, continu
 | Emulator | Startup, console, web server, RTSP and RAM on all four chips | On every change |
 | Real chip | Wi-Fi, sound, 24-hour run, final RAM figures | Before every release |
 
+- **RTSP in the emulator:** The same test then plays the stream and checks the tone in it.
 - **Emulator:** According to its documentation, [Espressif's esp-emu](https://github.com/espressif/esp-emulator) supports all four chips including Wi-Fi, also the S3. The 5 GHz band is missing for the C5.
 - **Microphone in the emulator:** According to the [release notes](https://github.com/espressif/esp-emulator/releases), a WAV file can replace the I²S microphone. The project documentation even lists a virtual INMP441. This allows automatic tests of the whole path from microphone to RTSP stream.
 - **Limitation:** Throughput and timing are not meaningful there.
@@ -237,6 +238,8 @@ Each milestone ends with something you can try out.
 3. **Microphone and distribution:** The INMP441 runs with filters, and `mic level` shows the level.
     - The distribution to RTSP and browser follows with these listeners in milestones 4 and 6.
 4. **RTSP:** VLC and ffmpeg play `/mic0`, also with two listeners at once and with a password. This requires the first version of the RTSP library.
+    - Tested on a classic ESP32 on 2026-12-29 with ffmpeg over TCP: two listeners without lost packets, a third one is refused, wrong passwords are refused, and the stream works again after an interrupted Wi-Fi. At least 111 KB of RAM stay free with two listeners, still without the web server.
+    - Still to test: UDP on a real board, and playing in VLC.
 5. **Web server:** Status, settings and login in the browser.
 6. **Live audio and waterfall:** Listen and watch in the browser while RTSP keeps running.
 7. **Several microphones and PSRAM:** Two INMP441 as a pair, longer buffers with PSRAM.

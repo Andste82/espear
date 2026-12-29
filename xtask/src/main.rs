@@ -2,12 +2,16 @@
 
 mod board;
 mod chip;
+mod listener;
 
 use std::{
     env, fs,
     io::{self, Read, Write},
+    net::{Ipv4Addr, SocketAddr, TcpListener},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
+    thread,
+    time::Duration,
 };
 
 use anyhow::{ensure, Context, Result};
@@ -54,7 +58,7 @@ enum Task {
         extra: Vec<String>,
     },
     /// Measure a test tone at the microphone in the emulator, enter the Wi-Fi on
-    /// the console, restart and check that the device connects on its own
+    /// the console, restart, and play the stream once the device is online on its own
     EmulatorTest(BoardArg),
 }
 
@@ -120,6 +124,9 @@ const EMULATOR_TEST: [(&str, &str); 5] = [
     ("New value", "mypassword\\r"),
     ("wifi.password = (hidden)", "reboot\\r"),
 ];
+
+/// Usually needs less than 30 seconds.
+const EMULATOR_TEST_TIME: Duration = Duration::from_secs(90);
 
 struct Firmware<'a> {
     root: &'a Path,
@@ -228,31 +235,8 @@ impl Firmware<'_> {
         run(command.arg("--monitor").arg(elf))
     }
 
-    fn emulator_test(&self) -> Result<()> {
-        ensure!(!self.ram_check, "the RAM check has no console");
-        let mut extra = Vec::new();
-        for (shown, typed) in EMULATOR_TEST {
-            extra.extend(["--inject-on", shown, "--inject", typed].map(String::from));
-        }
-        let tone = self.target_dir().join("tone.wav");
-        fs::create_dir_all(self.target_dir())?;
-        fs::write(&tone, test_tone())?;
-        extra.push("--i2s-wav-in".into());
-        extra.push(tone.display().to_string());
-        if self.board.chip == Chip::Esp32 {
-            // Its bootloader uses I2S for random numbers. The emulator then
-            // expects the tone in that format and refuses it.
-            extra.extend(["--skip-rom", "--skip-bootloader"].map(String::from));
-        }
-        self.emulate(Some("Wi-Fi: online"), Some("90s"), &extra)
-    }
-
-    fn emulate(
-        &self,
-        exit_on: Option<&str>,
-        timeout: Option<&str>,
-        extra: &[String],
-    ) -> Result<()> {
+    /// Builds, and returns the emulator with the finished image.
+    fn emulator(&self) -> Result<Command> {
         let elf = self.build_with(EMULATOR_WIFI)?;
         let image = self.target_dir().join("flash.bin");
         run(self
@@ -269,6 +253,73 @@ impl Firmware<'_> {
         if self.board.psram_mb > 0 {
             command.args(["--psram-size", &format!("{}M", self.board.psram_mb)]);
         }
+        Ok(command)
+    }
+
+    fn emulator_test(&self) -> Result<()> {
+        ensure!(!self.ram_check, "the RAM check has no console");
+        let tone = self.target_dir().join("tone.wav");
+        fs::create_dir_all(self.target_dir())?;
+        fs::write(&tone, test_tone())?;
+
+        let mut command = self.emulator()?;
+        command.arg("--i2s-wav-in").arg(&tone);
+        command.args(["--timeout", &format!("{}s", EMULATOR_TEST_TIME.as_secs())]);
+        // Makes the stream of the device available on this computer.
+        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, free_port()?));
+        command.args(["--net", &format!("user,hostfwd=tcp:{address}-:8554")]);
+        for (shown, typed) in EMULATOR_TEST {
+            command.args(["--inject-on", shown, "--inject", typed]);
+        }
+        if self.board.chip == Chip::Esp32 {
+            // Its bootloader uses I2S for random numbers. The emulator then
+            // expects the tone in that format and refuses it.
+            command.args(["--skip-rom", "--skip-bootloader"]);
+        }
+        let mut emulator = command.spawn().context("cannot start esp-emu")?;
+        let result = self.play_test_tone(address, &mut emulator);
+        // Fails if it has already ended.
+        let _ = emulator.kill();
+        emulator.wait()?;
+        println!();
+        result
+    }
+
+    /// The device can only be reached after the restart, because the test never
+    /// enters `wifi connect`.
+    fn play_test_tone(&self, address: SocketAddr, emulator: &mut Child) -> Result<()> {
+        const PACKETS: usize = 100;
+        let samples = loop {
+            match listener::listen(address, "/mic0", PACKETS) {
+                Ok(samples) => break samples,
+                Err(error) => ensure!(
+                    emulator.try_wait()?.is_none(),
+                    "cannot play the stream: {error:#}"
+                ),
+            }
+            thread::sleep(Duration::from_secs(1));
+        };
+        let peak = samples.iter().map(|s| s.unsigned_abs()).max().unwrap_or(0);
+        println!("\nreceived {} samples, peak {peak}", samples.len());
+        ensure!(
+            samples.len() == PACKETS * 480,
+            "expected packets of 10 ms at 48 kHz"
+        );
+        // -5 dB, see `EMULATOR_TEST`
+        ensure!(
+            (18_200..18_700).contains(&peak),
+            "the tone has the wrong level"
+        );
+        Ok(())
+    }
+
+    fn emulate(
+        &self,
+        exit_on: Option<&str>,
+        timeout: Option<&str>,
+        extra: &[String],
+    ) -> Result<()> {
+        let mut command = self.emulator()?;
         if let Some(timeout) = timeout {
             command.args(["--timeout", timeout]);
         }
@@ -278,6 +329,12 @@ impl Firmware<'_> {
             None => run(&mut command),
         }
     }
+}
+
+/// A port that is not in use at the moment
+fn free_port() -> io::Result<u16> {
+    let socket = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    Ok(socket.local_addr()?.port())
 }
 
 /// WAV file in the format of the microphone: 1 kHz with a peak of -20 dB,
