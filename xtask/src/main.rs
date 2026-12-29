@@ -7,7 +7,7 @@ mod listener;
 use std::{
     env, fs,
     io::{self, Read, Write},
-    net::{Ipv4Addr, SocketAddr, TcpListener},
+    net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     thread,
@@ -58,7 +58,8 @@ enum Task {
         extra: Vec<String>,
     },
     /// Measure a test tone at the microphone in the emulator, enter the Wi-Fi on
-    /// the console, restart, and play the stream once the device is online on its own
+    /// the console, restart, and check stream and web interface once the device is online on
+    /// its own
     EmulatorTest(BoardArg),
 }
 
@@ -265,9 +266,10 @@ impl Firmware<'_> {
         let mut command = self.emulator()?;
         command.arg("--i2s-wav-in").arg(&tone);
         command.args(["--timeout", &format!("{}s", EMULATOR_TEST_TIME.as_secs())]);
-        // Makes the stream of the device available on this computer.
-        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, free_port()?));
-        command.args(["--net", &format!("user,hostfwd=tcp:{address}-:8554")]);
+        // Makes stream and web interface of the device available on this computer.
+        let [stream, web] = free_addresses()?;
+        let forward = format!("user,hostfwd=tcp:{stream}-:8554,hostfwd=tcp:{web}-:80");
+        command.args(["--net", &forward]);
         for (shown, typed) in EMULATOR_TEST {
             command.args(["--inject-on", shown, "--inject", typed]);
         }
@@ -277,7 +279,9 @@ impl Firmware<'_> {
             command.args(["--skip-rom", "--skip-bootloader"]);
         }
         let mut emulator = command.spawn().context("cannot start esp-emu")?;
-        let result = self.play_test_tone(address, &mut emulator);
+        let result = self
+            .play_test_tone(stream, &mut emulator)
+            .and_then(|()| check_web_interface(web));
         // Fails if it has already ended.
         let _ = emulator.kill();
         emulator.wait()?;
@@ -331,10 +335,34 @@ impl Firmware<'_> {
     }
 }
 
-/// A port that is not in use at the moment
-fn free_port() -> io::Result<u16> {
-    let socket = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-    Ok(socket.local_addr()?.port())
+/// Two addresses of this computer that are not in use at the moment
+fn free_addresses() -> io::Result<[SocketAddr; 2]> {
+    let bind = || TcpListener::bind((Ipv4Addr::LOCALHOST, 0));
+    // Both open at the same time, so they differ.
+    let sockets = [bind()?, bind()?];
+    Ok([sockets[0].local_addr()?, sockets[1].local_addr()?])
+}
+
+fn check_web_interface(address: SocketAddr) -> Result<()> {
+    for (path, expected) in [
+        ("/", "Content-Encoding: gzip"),
+        ("/api/status", r#""path":"/mic0""#),
+        ("/api/settings", r#""name":"mic0.gain""#),
+    ] {
+        let mut stream = TcpStream::connect(address)?;
+        stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+        write!(stream, "GET {path} HTTP/1.1\r\nHost: {address}\r\n\r\n")?;
+        // The device keeps the connection open, so there is no end to wait for.
+        let mut answer = Vec::new();
+        while !String::from_utf8_lossy(&answer).contains(expected) {
+            let mut buffer = [0; 4096];
+            let len = stream.read(&mut buffer).unwrap_or(0);
+            ensure!(len > 0, "{path} does not contain {expected}");
+            answer.extend_from_slice(&buffer[..len]);
+        }
+        println!("web interface: {path} works");
+    }
+    Ok(())
 }
 
 /// WAV file in the format of the microphone: 1 kHz with a peak of -20 dB,

@@ -1,14 +1,15 @@
-use std::{thread, time::Duration};
+use std::{sync::Arc, thread, time::Duration};
 
 use anyhow::{Context, Result};
 use esp_idf_svc::{hal::peripherals::Peripherals, sys};
 use espear_firmware::{
     console::Console,
+    device::Device,
     internal_ram,
     microphone::{Inmp441, Microphone},
     psram_size, rtsp,
     storage::Storage,
-    terminal,
+    terminal, web,
     wifi::Wifi,
     with_thread_name, BOARD,
 };
@@ -52,19 +53,17 @@ fn main() -> Result<()> {
     if config.is_none() {
         log::warn!("No Wi-Fi set, enter: set wifi.ssid <name>, set wifi.password, wifi connect");
     }
-    log::info!("{}", internal_ram());
-
+    let device = Arc::new(Device::new(storage, wifi, mic, rtsp));
+    // Runs until the variable goes out of scope, which never happens.
+    let _web = web::start(&device)
+        .inspect_err(|error| log::error!("Web server: cannot start: {error:#}"))
+        .ok();
     with_thread_name(c"console", CONSOLE_PRIORITY, || {
-        thread::Builder::new().stack_size(CONSOLE_STACK).spawn(|| {
-            Console {
-                storage,
-                wifi,
-                mic,
-                rtsp,
-            }
-            .run()
-        })
+        thread::Builder::new()
+            .stack_size(CONSOLE_STACK)
+            .spawn(|| Console(device).run())
     })??;
+    log::info!("{}", internal_ram());
 
     log::info!("ESPear ready, enter help for all commands");
 

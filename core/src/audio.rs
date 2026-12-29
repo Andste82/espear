@@ -180,6 +180,14 @@ impl Level {
         self.empty = self.empty.saturating_add(empty.count() as u32);
     }
 
+    /// Adds what was measured later.
+    pub fn merge(&mut self, later: &Self) {
+        self.samples = self.samples.saturating_add(later.samples);
+        self.squares = self.squares.saturating_add(later.squares);
+        self.peak = self.peak.max(later.peak);
+        self.empty = self.empty.saturating_add(later.empty);
+    }
+
     /// In dB, 0 is the loudest possible value.
     pub fn average_db(&self) -> f32 {
         let average = self.squares as f32 / self.samples.max(1) as f32;
@@ -397,6 +405,20 @@ mod tests {
             ..PLAIN
         };
         assert!(run(off, &tone(1000.0, 0.0)).iter().all(|&s| s == 0));
+    }
+
+    #[test]
+    fn merged_levels_equal_one_long_measurement() {
+        let raw = tone(100.0, -20.0);
+        let finished = run(PLAIN, &raw);
+        let level = |range: std::ops::Range<usize>| {
+            let mut level = Level::default();
+            level.add(&raw[range.clone()], &finished[range]);
+            level
+        };
+        let mut merged = level(0..100);
+        merged.merge(&level(100..1000));
+        assert_eq!(merged, level(0..1000));
     }
 
     #[test]

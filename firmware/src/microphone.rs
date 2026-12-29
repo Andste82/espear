@@ -38,7 +38,15 @@ pub struct Microphone {
 struct Shared {
     /// Set until the thread has taken them over
     new_settings: Mutex<Option<MicSettings>>,
-    level: Mutex<Level>,
+    /// One for each `Reader`
+    levels: Mutex<[Level; 2]>,
+}
+
+/// Console and web server read the level independently of each other.
+#[derive(Clone, Copy)]
+pub enum Reader {
+    Console,
+    Web,
 }
 
 impl Microphone {
@@ -51,7 +59,7 @@ impl Microphone {
     ) -> Result<Self> {
         let shared = Arc::new(Shared {
             new_settings: Mutex::new(None),
-            level: Mutex::default(),
+            levels: Mutex::default(),
         });
         let target = Arc::clone(&shared);
         with_thread_name(c"audio", PRIORITY, || {
@@ -71,9 +79,9 @@ impl Microphone {
         *lock(&self.shared.new_settings) = Some(settings);
     }
 
-    /// Level since the last call
-    pub fn take_level(&self) -> Level {
-        mem::take(&mut *lock(&self.shared.level))
+    /// Level since the last call of the same reader
+    pub fn take_level(&self, reader: Reader) -> Level {
+        mem::take(&mut lock(&self.shared.levels)[reader as usize])
     }
 }
 
@@ -108,7 +116,11 @@ fn record(
         let (raw, finished) = (&raw[..count], &mut finished[..count]);
         processing.process(raw, finished);
         output(finished);
-        lock(&shared.level).add(raw, finished);
+        let mut level = Level::default();
+        level.add(raw, finished);
+        for total in lock(&shared.levels).iter_mut() {
+            total.merge(&level);
+        }
     }
 }
 

@@ -2,7 +2,7 @@
 
 ESP32 firmware in Rust: a Wi-Fi microphone with an RTSP stream, a UART console and a web interface.
 
-**Status:** milestone 4. The device streams the microphone over RTSP, stays connected to the Wi-Fi and is set up on its console. The web interface is still missing. A separate test setup measures the RAM under load.
+**Status:** milestone 4. The device streams the microphone over RTSP, stays connected to the Wi-Fi and is set up on its console or in the browser. Live audio in the browser is still missing. A separate test setup measures the RAM under load.
 
 Target chips: ESP32 (classic, also without PSRAM), ESP32-S3, ESP32-C5 and ESP32-C6.
 
@@ -28,14 +28,14 @@ cargo xtask check                                # check all board files
 cargo xtask build --board esp32s3                # build the firmware
 cargo xtask flash --board esp32s3 --port /dev/ttyUSB0   # build, flash, open the console
 cargo xtask emulate --board esp32s3              # build and run without a board
-cargo xtask emulator-test --board esp32s3        # set up the Wi-Fi, restart, play a test tone
+cargo xtask emulator-test --board esp32s3        # set up the Wi-Fi, restart, check stream and web interface
 cargo test                                       # tests of core and xtask, no chip needed
 ```
 
 Each file in [`boards/`](boards) describes one circuit board. For your own board, copy the profile of the chip, for example to `boards/my-s3.toml`, and build with `--board my-s3`. The microphone pins in the profiles are only suggestions.
 
 - **First build:** It also compiles ESP-IDF and takes several minutes. Each board has its own directory under `target/boards`, so switching between boards stays fast.
-- **Layout:** `core` holds everything that runs without hardware, `firmware` the part for the chips, `xtask` the commands above.
+- **Layout:** `core` holds everything that runs without hardware, `firmware` the part for the chips, `web` the page for the browser, `xtask` the commands above.
 
 ### Measuring RAM
 
@@ -68,5 +68,12 @@ The device stores this and connects on its own after every restart. `help` shows
 ffplay -rtsp_transport tcp rtsp://192.168.1.50:8554/mic0
 ```
 
+- **Little delay:** VLC buffers about a second. `tools/listen.py <address>` plays with much less, on Linux and in WSL 2.
 - **Password:** Without one, everybody in the network can listen. After `set rtsp.password`, the address is `rtsp://espear:<password>@192.168.1.50:8554/mic0`.
 - **Too quiet or too loud:** `set mic0.gain 20` changes the gain at once, `mic level` shows the result.
+
+### Web interface
+
+Open `http://<address of the device>` in a browser. The page shows level, stream address and status, and changes all settings. `wifi status` on the console shows the address.
+
+Without `web.password`, everybody in the network can change the settings. The login is not encrypted, so use the device in your own network only. Forgotten passwords can be replaced on the console.

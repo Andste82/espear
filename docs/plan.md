@@ -139,7 +139,7 @@ The console runs on UART0 at 115200 baud. In PuTTY, the "Serial" connection type
 | `mic0`, `mic1` | On or off, gain, high-pass and low-pass | Immediately |
 | `audio` | Sample rate, buffer in ms | After a restart |
 | `rtsp` | Port, password, maximum clients | Password immediately, the rest after a restart |
-| `web` | Password, live audio on or off | Immediately |
+| `web` | Password, port, live audio on or off | Password immediately, port after a restart |
 
 Pins belong in the board file because they depend on the circuit board.
 
@@ -241,6 +241,7 @@ Each milestone ends with something you can try out.
     - Tested on a classic ESP32 on 2026-12-29 with ffmpeg over TCP: two listeners without lost packets, a third one is refused, wrong passwords are refused, and the stream works again after an interrupted Wi-Fi. At least 111 KB of RAM stay free with two listeners, still without the web server.
     - Still to test: UDP on a real board, and playing in VLC.
 5. **Web server:** Status, settings and login in the browser.
+    - Done on 2026-12-29, tested in Chromium with a classic ESP32. With two RTSP listeners and an open page, at least 84 KB of RAM stay free and no packet is lost.
 6. **Live audio and waterfall:** Listen and watch in the browser while RTSP keeps running.
 7. **Several microphones and PSRAM:** Two INMP441 as a pair, longer buffers with PSRAM.
 8. **Acceptance:** 24-hour run on real hardware with all four chips.

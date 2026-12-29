@@ -6,12 +6,12 @@ use esp_idf_svc::{
     sys::{self, esp},
 };
 use espear_core::{
-    rtsp::format_hash,
-    settings::{self, Kind, Setting, Settings},
+    password,
+    settings::{self, Kind, Setting, Settings, RTSP_PASSWORD},
 };
 use rtsp_server::Password;
 
-use crate::rtsp;
+use crate::{random, rtsp};
 
 pub struct Storage {
     flash: EspNvs<NvsDefault>,
@@ -47,7 +47,12 @@ impl Storage {
         setting.check(value)?;
         let hash;
         let value = if setting.kind == Kind::Password && !value.is_empty() {
-            hash = format_hash(&Password::new(rtsp::USER, value).hash());
+            hash = if *setting == RTSP_PASSWORD {
+                // The login of RTSP needs exactly this hash.
+                password::to_hex(&Password::new(rtsp::USER, value).hash())
+            } else {
+                password::hash(value, random())
+            };
             &hash
         } else {
             value

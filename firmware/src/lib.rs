@@ -1,10 +1,12 @@
 //! What all firmware programs share.
 
 pub mod console;
+pub mod device;
 pub mod microphone;
 pub mod rtsp;
 pub mod storage;
 pub mod terminal;
+pub mod web;
 pub mod wifi;
 
 use std::ffi::CStr;
@@ -34,6 +36,14 @@ pub fn with_thread_name<T>(
     let result = spawn();
     ThreadSpawnConfiguration::default().set()?;
     Ok(result)
+}
+
+/// Only truly random while the Wi-Fi is running.
+pub fn random<const N: usize>() -> [u8; N] {
+    let mut bytes = [0; N];
+    // SAFETY: pointer and length belong to `bytes`.
+    unsafe { sys::esp_fill_random(bytes.as_mut_ptr().cast(), N as _) };
+    bytes
 }
 
 /// Usable PSRAM in bytes, 0 if there is none.

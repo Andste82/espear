@@ -4,9 +4,19 @@ use std::{collections::BTreeMap, error::Error, fmt, net::Ipv4Addr, str::FromStr}
 
 use crate::{
     audio::MicSettings,
-    rtsp::{self, RtspSettings},
+    password,
+    rtsp::RtspSettings,
     wifi::{Address, WifiConfig},
 };
+
+/// When a new value is used
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Effect {
+    AtOnce,
+    /// After the command `wifi connect` or a restart
+    WifiConnect,
+    Restart,
+}
 
 /// Every value is stored as text and checked by `kind` before it is accepted.
 #[derive(Debug, PartialEq, Eq)]
@@ -140,8 +150,21 @@ pub static RTSP_CLIENTS: Setting = Setting {
     kind: Kind::Number { min: 1, max: 4 },
 };
 
+pub static WEB_PASSWORD: Setting = Setting {
+    name: "web.password",
+    description: "Password of the web interface, empty for none",
+    default: "",
+    kind: Kind::Password,
+};
+pub static WEB_PORT: Setting = Setting {
+    name: "web.port",
+    description: "Port of the web interface",
+    default: "80",
+    kind: Kind::Number { min: 1, max: 65535 },
+};
+
 /// The list that console and web server show.
-pub static ALL: [&Setting; 15] = [
+pub static ALL: [&Setting; 17] = [
     &WIFI_SSID,
     &WIFI_PASSWORD,
     &WIFI_HOSTNAME,
@@ -157,6 +180,8 @@ pub static ALL: [&Setting; 15] = [
     &RTSP_PASSWORD,
     &RTSP_PORT,
     &RTSP_CLIENTS,
+    &WEB_PASSWORD,
+    &WEB_PORT,
 ];
 
 pub fn find(name: &str) -> Option<&'static Setting> {
@@ -167,6 +192,15 @@ impl Setting {
     /// The part before the point
     pub fn group(&self) -> &'static str {
         self.name.split('.').next().unwrap_or_default()
+    }
+
+    pub fn effect(&self) -> Effect {
+        match self.group() {
+            "wifi" => Effect::WifiConnect,
+            "mic0" => Effect::AtOnce,
+            _ if self.kind == Kind::Password => Effect::AtOnce,
+            _ => Effect::Restart,
+        }
     }
 
     /// Secret values are never shown.
@@ -314,7 +348,7 @@ impl Settings {
     }
 
     /// `set` accepts only valid numbers.
-    fn number(&self, setting: &Setting) -> u32 {
+    pub fn number(&self, setting: &Setting) -> u32 {
         self.get(setting).parse().unwrap_or(0)
     }
 
@@ -324,14 +358,13 @@ impl Settings {
     }
 
     pub fn rtsp(&self) -> RtspSettings {
-        let password = self.get(&RTSP_PASSWORD);
+        let hash = self.get(&RTSP_PASSWORD);
         RtspSettings {
             port: self.number(&RTSP_PORT) as u16,
             clients: self.number(&RTSP_CLIENTS) as usize,
             buffer_ms: self.number(&AUDIO_BUFFER) as u16,
             // A damaged hash must lock the stream instead of opening it.
-            password_hash: (!password.is_empty())
-                .then(|| rtsp::parse_hash(password).unwrap_or_default()),
+            password_hash: (!hash.is_empty()).then(|| password::from_hex(hash).unwrap_or_default()),
         }
     }
 
@@ -472,7 +505,7 @@ mod tests {
         };
         assert_eq!(settings.rtsp(), expected);
         let hash = [0xab; 16];
-        let text = rtsp::format_hash(&hash);
+        let text = password::to_hex(&hash);
         settings.set(&RTSP_PASSWORD, &text).unwrap();
         expected.password_hash = Some(hash);
         assert_eq!(settings.rtsp(), expected);

@@ -63,7 +63,7 @@ pub struct AccessPoint {
 impl Wifi {
     /// Starts connecting and returns immediately. From then on the device
     /// connects again after every interruption. Without a network it only
-    /// starts the Wi-Fi, which is enough for `scan`.
+    /// starts the Wi-Fi, which is enough for `scan_offline`.
     pub fn start(modem: Modem<'static>, config: Option<&WifiConfig>) -> Result<Self> {
         let events = EspSystemEventLoop::take()?;
         // Without flash storage: the settings already have the credentials.
@@ -158,18 +158,12 @@ impl Wifi {
         Some(AccessPoint::from(&record))
     }
 
-    /// Finds networks, the strongest first. Takes some seconds, in which the
-    /// audio can have gaps.
-    pub fn scan(&self) -> Result<Vec<AccessPoint>> {
-        // The chip cannot scan while it tries to connect.
-        let interrupted = self.state() != State::Online;
-        if interrupted {
-            self.pause()?;
-        }
+    /// Like `scan`, but pauses the attempts to connect. The chip cannot do
+    /// both at once.
+    pub fn scan_offline(&self) -> Result<Vec<AccessPoint>> {
+        self.pause()?;
         let result = scan();
-        if interrupted {
-            self.resume();
-        }
+        self.resume();
         Ok(result?)
     }
 }
@@ -269,7 +263,9 @@ fn explain(reason: u16) -> String {
     format!("{known} (reason {reason})")
 }
 
-fn scan() -> Result<Vec<AccessPoint>, EspError> {
+/// Finds networks, the strongest first. Takes some seconds, in which the audio
+/// can have gaps.
+pub fn scan() -> Result<Vec<AccessPoint>, EspError> {
     let mut found = Vec::new();
     let mut record = sys::wifi_ap_record_t::default();
     // SAFETY: plain calls with valid pointers. Reading one record at a time

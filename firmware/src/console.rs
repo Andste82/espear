@@ -1,39 +1,29 @@
 //! Carries out the commands entered on UART0.
 
-use std::{ffi::CStr, ptr, time::Duration};
+use std::{ffi::CStr, ptr, sync::Arc, time::Duration};
 
 use anyhow::Result;
 use esp_idf_svc::sys;
 use espear_core::{
     command::{self, Command},
     reconnect::State,
-    settings::{self, Setting},
+    settings::{self, Effect, Setting},
 };
-use rtsp_server::ServerHandle;
 
 use crate::{
+    device::{restart, Device},
     internal_ram,
-    microphone::Microphone,
-    rtsp, say,
-    storage::{self, Storage},
-    terminal,
-    wifi::Wifi,
-    BOARD,
+    microphone::Reader,
+    rtsp, say, storage, terminal, BOARD,
 };
 
 const LEVEL_INTERVAL: Duration = Duration::from_millis(200);
 
-pub struct Console {
-    pub storage: Storage,
-    pub wifi: Wifi,
-    pub mic: Microphone,
-    /// `None` if the server could not start
-    pub rtsp: Option<ServerHandle>,
-}
+pub struct Console(pub Arc<Device>);
 
 impl Console {
     /// Never returns.
-    pub fn run(mut self) -> ! {
+    pub fn run(self) -> ! {
         loop {
             let Some(line) = terminal::read_line("> ", false) else {
                 continue;
@@ -53,7 +43,7 @@ impl Console {
         }
     }
 
-    fn execute(&mut self, command: Command<'_>) -> Result<()> {
+    fn execute(&self, command: Command<'_>) -> Result<()> {
         match command {
             Command::Help => terminal::print(format_args!("{}", command::HELP)),
             Command::Show => {
@@ -66,9 +56,7 @@ impl Console {
             Command::WifiScan => self.wifi_scan()?,
             Command::WifiStatus => self.wifi_status(),
             Command::WifiConnect => {
-                let config = self.storage.settings().wifi();
-                self.wifi.connect(config.as_ref())?;
-                if config.is_none() {
+                if !self.0.wifi_connect()? {
                     say!("No network set, use: set wifi.ssid <name>");
                 }
             }
@@ -87,9 +75,10 @@ impl Console {
             }
             Command::MicLevel => {
                 say!("Press any key to stop");
-                self.mic.take_level();
+                let mic = &self.0.mic;
+                mic.take_level(Reader::Console);
                 terminal::show_live(LEVEL_INTERVAL, || {
-                    format!("{}: {}", self.mic.name(), self.mic.take_level())
+                    format!("{}: {}", mic.name(), mic.take_level(Reader::Console))
                 });
             }
             Command::RtspStatus => self.rtsp_status(),
@@ -114,11 +103,13 @@ impl Console {
     }
 
     fn show(&self, setting: &Setting) {
-        let value = self.storage.settings().display(setting);
-        say!("{:<14} {value:<20} {}", setting.name, setting.description);
+        self.0.with_settings(|settings| {
+            let value = settings.display(setting);
+            say!("{:<14} {value:<20} {}", setting.name, setting.description);
+        });
     }
 
-    fn set(&mut self, setting: &'static Setting, value: Option<&str>) -> Result<()> {
+    fn set(&self, setting: &'static Setting, value: Option<&str>) -> Result<()> {
         let entered;
         let value = match value {
             Some(value) => value,
@@ -133,27 +124,21 @@ impl Console {
                 }
             },
         };
-        self.storage.set(setting, value)?;
-        let settings = self.storage.settings();
-        let used_at_once = setting.group() == "mic0" || *setting == settings::RTSP_PASSWORD;
-        let hint = match setting.group() {
-            _ if used_at_once => "",
-            "wifi" => ", used after: wifi connect",
-            _ => ", used after: reboot",
+        self.0.set(setting, value)?;
+        let hint = match setting.effect() {
+            Effect::AtOnce => "",
+            Effect::WifiConnect => ", used after: wifi connect",
+            Effect::Restart => ", used after: reboot",
         };
-        say!("{} = {}{hint}", setting.name, settings.display(setting));
-        if setting.group() == "mic0" {
-            self.mic.update(settings.mic0());
-        }
-        if let (Some(server), true) = (&self.rtsp, *setting == settings::RTSP_PASSWORD) {
-            server.set_password(rtsp::password(&settings.rtsp()));
-        }
+        self.0.with_settings(|settings| {
+            say!("{} = {}{hint}", setting.name, settings.display(setting));
+        });
         Ok(())
     }
 
     fn wifi_scan(&self) -> Result<()> {
         say!("Searching ...");
-        let found = self.wifi.scan()?;
+        let found = self.0.wifi_scan()?;
         for access_point in &found {
             say!(
                 "{:>4} dBm  channel {:>3}  {}  {}",
@@ -177,32 +162,34 @@ impl Console {
     }
 
     fn wifi_status(&self) {
-        match self.wifi.state() {
+        let wifi = self.0.wifi();
+        match wifi.state() {
             State::Off => say!("Off, no network set"),
             State::Waiting => say!("Offline, waiting for the next attempt"),
             State::Connecting => say!("Connecting"),
             State::Online => say!("Online"),
         }
-        if let Some(access_point) = self.wifi.access_point() {
+        if let Some(access_point) = wifi.access_point() {
             say!(
                 "Network: {}, {} dBm, channel {}",
-                self.storage.settings().get(&settings::WIFI_SSID),
+                self.0
+                    .with_settings(|settings| settings.get(&settings::WIFI_SSID).to_owned()),
                 access_point.signal,
                 access_point.channel
             );
         }
-        if let Some(ip) = self.wifi.ip() {
+        if let Some(ip) = wifi.ip() {
             say!("Address: {ip}");
         }
     }
 
     fn rtsp_status(&self) {
-        let Some(server) = &self.rtsp else {
+        let Some(server) = &self.0.rtsp else {
             say!("Not running, see the messages after the last restart");
             return;
         };
         let port = server.address().port();
-        let host = match self.wifi.ip() {
+        let host = match self.0.wifi().ip() {
             Some(ip) => ip.to_string(),
             None => "<offline>".to_owned(),
         };
@@ -214,7 +201,10 @@ impl Console {
                 stream.dropped_packets
             );
         }
-        if self.storage.settings().rtsp().password_hash.is_some() {
+        let password = self
+            .0
+            .with_settings(|settings| settings.rtsp().password_hash);
+        if password.is_some() {
             say!("Password set, user name {}", rtsp::USER);
         } else {
             say!("No password, everybody in the network can listen");
@@ -244,10 +234,4 @@ fn memory() {
             name.to_string_lossy()
         );
     }
-}
-
-fn restart() -> ! {
-    say!("Restarting");
-    // SAFETY: never returns, ESP-IDF shuts down the Wi-Fi first.
-    unsafe { sys::esp_restart() }
 }

@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ESPear</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#f3f5f4, #121715);
+  --panel: light-dark(#ffffff, #1b2220);
+  --line: light-dark(#d5dcd9, #313b38);
+  --text: light-dark(#17201d, #e6edea);
+  --quiet: light-dark(#55635e, #9aa9a3);
+  --accent: light-dark(#0b6e58, #4fc3a4);
+  --on-accent: light-dark(#ffffff, #0c1a16);
+  --warn: light-dark(#a33a12, #ff9a70);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0 auto; padding: 1.25rem 1rem 4rem; max-width: 46rem;
+  background: var(--page); color: var(--text);
+  font: 1rem/1.5 system-ui, sans-serif;
+}
+header { display: flex; align-items: baseline; gap: .75rem; margin-bottom: 1rem; }
+h1 { font-size: 1.4rem; margin: 0; }
+h2 { font-size: 1.05rem; margin: 0 0 .75rem; }
+header span { color: var(--quiet); flex: 1; }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: .6rem; padding: 1rem; margin-bottom: 1rem; }
+button, input, select { font: inherit; color: inherit; min-height: 2.5rem; border-radius: .4rem; border: 1px solid var(--line); background: var(--page); padding: .3rem .7rem; }
+button { cursor: pointer; }
+button.main { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+button:disabled { opacity: .5; cursor: default; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: .3rem 1.25rem; margin: 0; }
+dt { color: var(--quiet); }
+dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.warn { color: var(--warn); }
+.meter { height: .8rem; border-radius: .4rem; background: var(--page); border: 1px solid var(--line); overflow: hidden; margin: .25rem 0 .5rem; }
+.meter div { height: 100%; width: 0; background: var(--accent); transition: width .3s; }
+.meter.loud div { background: var(--warn); }
+.address { display: flex; gap: .5rem; margin-bottom: .5rem; }
+.address input { flex: 1; min-width: 0; font-family: ui-monospace, monospace; font-size: .9rem; }
+.setting { padding: .7rem 0; border-top: 1px solid var(--line); }
+.setting:first-of-type { border-top: 0; padding-top: 0; }
+.setting label { font-weight: 600; }
+.setting p { margin: 0 0 .35rem; color: var(--quiet); font-size: .9rem; }
+.setting .row { display: flex; gap: .5rem; flex-wrap: wrap; }
+.setting input, .setting select { flex: 1; min-width: 9rem; }
+.setting .result { min-height: 0; font-size: .9rem; margin: .3rem 0 0; }
+.setting .result:empty { display: none; }
+#pending { position: sticky; bottom: .75rem; border-color: var(--accent); display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+#pending span { flex: 1; min-width: 12rem; }
+form.login { max-width: 20rem; margin: 3rem auto; display: grid; gap: .75rem; }
+</style>
+</head>
+<body>
+<header>
+  <h1>ESPear</h1>
+  <span id="board"></span>
+  <button id="logout" hidden>Log out</button>
+</header>
+
+<section id="login" hidden>
+  <form class="login">
+    <label for="password">Password</label>
+    <input id="password" type="password" autocomplete="current-password" required>
+    <button class="main">Log in</button>
+    <div class="warn" role="alert"></div>
+  </form>
+</section>
+
+<main hidden>
+  <section id="offline" class="warn" role="status" hidden>The device does not answer. Trying again …</section>
+  <section id="open" hidden>
+    <strong class="warn">Without a password.</strong>
+    <span></span>
+  </section>
+  <section>
+    <h2>Microphone</h2>
+    <div id="level"></div>
+    <div class="meter"><div></div></div>
+    <div id="streams"></div>
+  </section>
+  <section>
+    <h2>Status</h2>
+    <dl id="status"></dl>
+  </section>
+  <div id="settings"></div>
+  <section id="pending" role="status" hidden>
+    <span></span>
+    <button class="main" id="connect">Connect now</button>
+    <button class="main" id="restart">Restart now</button>
+  </section>
+</main>
+
+<script>
+"use strict";
+const $ = (selector, parent = document) => parent.querySelector(selector);
+// In the order of the page, unknown groups follow at the end.
+const GROUPS = {
+  mic0: "Microphone settings", audio: "Audio", rtsp: "Stream", web: "Web interface", wifi: "Wi-Fi",
+};
+let timer = 0;
+
+// Texts from the device only ever become text, never HTML.
+function element(tag, properties = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), properties);
+  node.append(...children);
+  return node;
+}
+
+async function api(path, data) {
+  const options = { signal: AbortSignal.timeout(8000) };
+  if (data !== undefined) {
+    Object.assign(options, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-ESPear": "1" },
+      body: JSON.stringify(data),
+    });
+  }
+  const response = await fetch("/api/" + path, options);
+  const answer = await response.json();
+  if (response.status === 401) showLogin();
+  if (!response.ok) {
+    throw Object.assign(new Error(answer.error), { status: response.status });
+  }
+  return answer;
+}
+
+function showLogin() {
+  clearTimeout(timer);
+  $("main").hidden = $("#logout").hidden = true;
+  $("#login").hidden = false;
+  $("#password").focus();
+}
+
+async function start() {
+  try {
+    const login = await api("login");
+    if (login.needed) return showLogin();
+    $("#logout").hidden = !login.password;
+    showSettings(await api("settings"));
+    $("#login").hidden = true;
+    $("main").hidden = false;
+    update();
+  } catch (error) {
+    if (error.status === 401) return;
+    $("#board").textContent = "The device does not answer. Trying again …";
+    timer = setTimeout(start, 3000);
+  }
+}
+
+async function update() {
+  clearTimeout(timer);
+  try {
+    showStatus(await api("status"));
+    $("#offline").hidden = true;
+  } catch (error) {
+    if (error.status === 401) return;
+    $("#offline").hidden = false;
+  }
+  timer = setTimeout(update, 1000);
+}
+
+function duration(seconds) {
+  const days = Math.floor(seconds / 86400), hours = Math.floor(seconds / 3600) % 24;
+  const minutes = Math.floor(seconds / 60) % 60;
+  if (days) return `${days} d ${hours} h`;
+  if (hours) return `${hours} h ${minutes} min`;
+  return minutes ? `${minutes} min` : `${seconds} s`;
+}
+
+function showStatus(status) {
+  $("#board").textContent = `${status.board}, version ${status.version}`;
+
+  const { mic, wifi, ram } = status;
+  const text = mic.problem ?? `${Math.round(mic.average)} dB, peak ${Math.round(mic.peak)} dB`;
+  $("#level").textContent = `${mic.name}: ${text}${mic.tooLoud ? ", too loud, lower the gain" : ""}`;
+  $("#level").classList.toggle("warn", Boolean(mic.problem) || mic.tooLoud);
+  $(".meter").classList.toggle("loud", mic.tooLoud);
+  const filled = mic.problem ? 0 : Math.max(0, Math.min(100, 100 + mic.average / 0.6));
+  $(".meter div").style.width = `${filled}%`;
+
+  showStreams(status);
+
+  const free = `${Math.round(ram.free / 1024)} KB free, ${Math.round(ram.lowest / 1024)} KB at the lowest`;
+  const signal = wifi.signal === null ? "" : `, ${wifi.signal} dBm, channel ${wifi.channel}`;
+  $("#status").replaceChildren(...[
+    ["Wi-Fi", wifi.name + signal],
+    ["Address", wifi.ip],
+    ["Memory", free + (ram.ok ? "" : ", too little")],
+    ["Running for", duration(status.uptime)],
+  ].flatMap(([name, value]) => [
+    element("dt", { textContent: name }), element("dd", { textContent: value }),
+  ]));
+
+  const open = [!status.webPassword && "change settings", !status.streamPassword && "listen"];
+  $("#open").hidden = status.webPassword && status.streamPassword;
+  $("#open span").textContent =
+    `Everybody in this network can ${open.filter(Boolean).join(" and ")}. Set the passwords below.`;
+}
+
+function showStreams(status) {
+  const box = $("#streams");
+  if (box.children.length !== status.streams.length) {
+    box.replaceChildren(...status.streams.map(() => {
+      const address = element("input", { readOnly: true, ariaLabel: "Address of the stream" });
+      const copy = element("button", { textContent: "Copy" });
+      copy.onclick = () => {
+        // The clipboard interface of browsers needs HTTPS.
+        address.select();
+        const done = document.execCommand("copy");
+        copy.textContent = done ? "Copied" : "Press Ctrl+C";
+        setTimeout(() => copy.textContent = "Copy", 2000);
+      };
+      return element("div", {},
+        element("div", { className: "address" }, address, copy), element("div"));
+    }));
+  }
+  if (!status.streams.length) box.textContent = "The stream is not running, see the console.";
+  status.streams.forEach((stream, index) => {
+    const row = box.children[index];
+    const url = `rtsp://${location.hostname}:${stream.port}${stream.path}`;
+    const address = $("input", row);
+    if (address.value !== url) address.value = url;
+    row.lastChild.textContent = `Listeners: ${stream.listeners}, lost packets: ${stream.lost}`
+      + (status.streamPassword ? ", user name: espear" : "");
+  });
+}
+
+function showSettings(settings) {
+  const groups = new Map(Object.keys(GROUPS).map(group => [group, []]));
+  for (const setting of settings) {
+    const group = setting.name.split(".")[0];
+    groups.set(group, [...(groups.get(group) ?? []), setting]);
+  }
+  $("#settings").replaceChildren(...[...groups].map(([group, members]) =>
+    element("section", {},
+      element("h2", { textContent: GROUPS[group] ?? group }), ...members.map(settingRow))));
+}
+
+function settingRow(setting) {
+  const form = element("form", { className: "setting" });
+  const input = inputFor(setting);
+  input.id = setting.name;
+  const result = element("div", { className: "result", role: "status" });
+  const save = element("button", { textContent: "Save", disabled: true });
+  let saved = input.value;
+  input.oninput = () => {
+    save.disabled = input.value === saved;
+    result.textContent = "";
+  };
+
+  async function send(value) {
+    save.disabled = true;
+    result.className = "result";
+    result.textContent = "Saving …";
+    try {
+      await api("settings", { name: setting.name, value });
+      if (setting.type === "secret") {
+        setting.set = value !== "";
+        input.value = "";
+        input.placeholder = secretHint(setting);
+        remove.hidden = !setting.set;
+      }
+      saved = input.value;
+      result.textContent = "Saved";
+      showPending(setting.effect);
+      // A new web password ends all logins.
+      if (setting.name === "web.password") start();
+    } catch (error) {
+      result.className = "result warn";
+      result.textContent = error.message;
+      save.disabled = false;
+    }
+  }
+  const remove = element("button", { type: "button", textContent: "Remove", hidden: !setting.set });
+  remove.onclick = () => confirm(`Remove ${setting.name}?`) && send("");
+  form.onsubmit = event => { event.preventDefault(); send(input.value); };
+
+  form.append(
+    element("label", { htmlFor: setting.name, textContent: setting.name }),
+    element("p", { textContent: setting.description }),
+    element("div", { className: "row" }, input, save, remove), result);
+  return form;
+}
+
+const secretHint = setting => setting.set ? "Set, hidden" : "Not set";
+
+function inputFor(setting) {
+  if (setting.type === "switch" || setting.type === "choice") {
+    const choices = setting.choices ?? ["on", "off"];
+    const select = element("select", {}, ...choices.map(value => element("option", { value, textContent: value })));
+    select.value = setting.value;
+    return select;
+  }
+  if (setting.type === "secret") {
+    return element("input", { type: "password", autocomplete: "new-password", placeholder: secretHint(setting) });
+  }
+  const input = element("input", { value: setting.value, autocomplete: "off" });
+  if (setting.type === "number") {
+    Object.assign(input, { type: "number", min: setting.min, max: setting.max, required: true });
+  }
+  return input;
+}
+
+const pending = new Set();
+function showPending(effect) {
+  if (effect === "now") return;
+  pending.add(effect);
+  const restart = pending.has("restart");
+  $("#pending").hidden = false;
+  $("#pending span").textContent = restart
+    ? "The device has to restart to use the new settings."
+    : "The device has to connect again to use the new settings.";
+  $("#connect").hidden = restart;
+  $("#restart").hidden = !restart;
+}
+
+async function act(action, question) {
+  if (pending.has("wifi") && !confirm(question)) return;
+  try {
+    await api("action", action);
+    pending.clear();
+    $("#pending").hidden = true;
+    $("#offline").hidden = false;
+    clearTimeout(timer);
+    timer = setTimeout(update, 4000);
+  } catch (error) {
+    $("#pending span").textContent = error.message;
+  }
+}
+const QUESTION = "With wrong Wi-Fi settings, the device can only be reached on its console. Continue?";
+$("#connect").onclick = () => act("wifi-connect", QUESTION);
+$("#restart").onclick = () => act("restart", QUESTION);
+
+$("#login form").onsubmit = async event => {
+  event.preventDefault();
+  const message = $("#login [role=alert]");
+  message.textContent = "";
+  try {
+    await api("login", { password: $("#password").value });
+    $("#password").value = "";
+    start();
+  } catch (error) {
+    message.textContent = error.status ? error.message : "The device does not answer";
+  }
+};
+$("#logout").onclick = async () => {
+  await api("logout", null).catch(() => {});
+  start();
+};
+start();
+</script>
+</body>
+</html>
