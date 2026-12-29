@@ -16,3 +16,6 @@ CONFIG_HTTPD_WS_POST_HANDSHAKE_CB_SUPPORT=y
 
 # RTSP server and web server together need more than the default of 10.
 CONFIG_LWIP_MAX_SOCKETS=16
+
+# Full speed on ESP32 and ESP32-S3 (default 160 MHz). C5 and C6 ignore it.
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y

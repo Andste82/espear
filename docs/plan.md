@@ -167,11 +167,11 @@ In flash, both passwords are stored only as hashes, while the Wi-Fi password is 
 
 ## RAM on the classic ESP32 without PSRAM
 
-**Measured on 2026-12-29: at least 51 KB stay free**, the largest block never fell below 64 KB in the reports. This is a classic ESP32 (revision 1.0) with one microphone input, 48 kHz, two RTSP listeners and one browser listener on a real Wi-Fi, measured three times for about a minute. The target of 40 KB is met.
+**Measured on 2026-12-29: at least 51 KB stay free**, the largest block never fell below 64 KB in the reports. This is a classic ESP32 (revision 1.0) with one microphone input, 48 kHz, two RTSP listeners and one browser listener on a real Wi-Fi, measured five times for about a minute. The target of 40 KB is met.
 
 - **Test setup:** `cargo xtask flash --board esp32 --ram-check` together with `tools/ram-check-load.py`. All buffers and stacks have the sizes of the table below.
 - **What is real:** Wi-Fi, web server, I²S without a microphone, and the RTSP server `rtsp-server-rs` with its listeners over TCP. Console and settings only occupy their memory.
-- **Open problem, dropouts:** With all three listeners, some audio was lost in every run, up to 0.4 seconds of live audio within 5 seconds. The cause is not known yet. It has to be found before milestone 4.
+- **Processor speed matters:** At the default of 160 MHz, all three listeners together lost audio in every run. At 240 MHz, RTSP lost nothing in two runs of 45 seconds. The browser still had one gap of 70 ms, because its buffer holds only 100 ms. The firmware therefore runs the ESP32 and S3 at 240 MHz. C6 only reaches 160 MHz and has to be checked on a real board.
 - **Found on the way:** Sending live audio needs its own thread with a 4 KB stack, which the table does not contain.
 
 The estimate from before the measurement was 54 KB:
