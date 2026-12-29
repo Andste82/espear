@@ -57,7 +57,7 @@ cargo xtask flash --board my-s3 --port COM5
 - **Check at startup:** The firmware compares the PSRAM it finds with the board file and warns if they differ.
 - **Ready-made profiles:** one per chip. Your own boards are additional files.
 - **Pinned versions:** Rust, ESP-IDF and all packages are pinned. `esp-rtsp-rs` follows moving development versions, and its CI is failing.
-- **Starting point:** [`esp-idf-svc` 0.54.2](https://crates.io/crates/esp-idf-svc) and `esp-idf-hal` 0.48.0 with ESP-IDF 6.0.x. Milestone 1 has to confirm this combination on all four chips.
+- **Starting point:** [`esp-idf-svc` 0.54.2](https://crates.io/crates/esp-idf-svc) and `esp-idf-hal` 0.48.0 with ESP-IDF 6.1.1. `libc` must be pinned to 0.2.191, because `esp-idf-sys` 0.39.0 does not build with 0.2.192. RISC-V needs a nightly no newer than the one in the dev container ([rust-lang/rust#164555](https://github.com/rust-lang/rust/issues/164555)). Milestone 1 has to confirm this combination on real boards.
 
 ## Architecture
 
