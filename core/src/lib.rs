@@ -4,6 +4,7 @@ pub mod audio;
 pub mod board;
 pub mod command;
 pub mod line_editor;
+pub mod live;
 pub mod memory;
 pub mod password;
 pub mod reconnect;

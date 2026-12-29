@@ -163,8 +163,15 @@ pub static WEB_PORT: Setting = Setting {
     kind: Kind::Number { min: 1, max: 65535 },
 };
 
+pub static WEB_LIVE: Setting = Setting {
+    name: "web.live",
+    description: "Listening in the browser, on or off",
+    default: "on",
+    kind: Kind::OnOff,
+};
+
 /// The list that console and web server show.
-pub static ALL: [&Setting; 17] = [
+pub static ALL: [&Setting; 18] = [
     &WIFI_SSID,
     &WIFI_PASSWORD,
     &WIFI_HOSTNAME,
@@ -182,6 +189,7 @@ pub static ALL: [&Setting; 17] = [
     &RTSP_CLIENTS,
     &WEB_PASSWORD,
     &WEB_PORT,
+    &WEB_LIVE,
 ];
 
 pub fn find(name: &str) -> Option<&'static Setting> {
@@ -198,7 +206,7 @@ impl Setting {
         match self.group() {
             "wifi" => Effect::WifiConnect,
             "mic0" => Effect::AtOnce,
-            _ if self.kind == Kind::Password => Effect::AtOnce,
+            _ if self.kind == Kind::Password || *self == WEB_LIVE => Effect::AtOnce,
             _ => Effect::Restart,
         }
     }
@@ -376,6 +384,10 @@ impl Settings {
             highpass: frequency(&MIC0_HIGHPASS),
             lowpass: frequency(&MIC0_LOWPASS),
         }
+    }
+
+    pub fn live(&self) -> bool {
+        self.get(&WEB_LIVE) == "on"
     }
 
     /// `None` as long as no network is set

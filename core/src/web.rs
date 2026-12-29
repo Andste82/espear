@@ -70,6 +70,17 @@ impl Sessions {
     }
 }
 
+/// Browsers let every page open a WebSocket to every address, but tell where the
+/// page comes from. Other programs send no origin.
+pub fn is_own_page(origin: Option<&str>, host: Option<&str>) -> bool {
+    match origin {
+        Some(origin) => origin
+            .strip_prefix("http://")
+            .is_some_and(|page| Some(page) == host),
+        None => true,
+    }
+}
+
 fn token(cookies: Option<&str>) -> Option<&str> {
     cookies?
         .split(';')
@@ -180,6 +191,17 @@ mod tests {
         assert!(sessions.is_logged_in(Some(&cookies[1])));
         sessions.clear();
         assert!(!sessions.is_logged_in(Some(&cookies[1])));
+    }
+
+    #[test]
+    fn foreign_pages_are_recognized() {
+        let host = Some("192.168.1.50");
+        assert!(is_own_page(Some("http://192.168.1.50"), host));
+        assert!(is_own_page(None, host));
+        for origin in ["http://example.com", "http://192.168.1.50:81", "null", ""] {
+            assert!(!is_own_page(Some(origin), host), "{origin}");
+            assert!(!is_own_page(Some(origin), None), "{origin}");
+        }
     }
 
     #[test]

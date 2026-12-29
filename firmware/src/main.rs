@@ -6,6 +6,7 @@ use espear_firmware::{
     console::Console,
     device::Device,
     internal_ram,
+    live::Live,
     microphone::{Inmp441, Microphone},
     psram_size, rtsp,
     storage::Storage,
@@ -42,8 +43,11 @@ fn main() -> Result<()> {
     let (stream, input) = rtsp::stream(sample_rate, &settings.rtsp());
     let driver = Inmp441::new(peripherals.i2s0, mic, sample_rate)?;
     let path = format!("/{}", mic.name);
+    let live = Arc::new(Live::new(sample_rate));
+    let browser = Arc::clone(&live);
     let mic = Microphone::start(mic.name, driver, settings.mic0(), move |samples| {
         input.write(samples);
+        browser.write(samples);
     })?;
     let wifi = Wifi::start(peripherals.modem, config.as_ref())?;
     // A wrong setting must not keep the console from starting.
@@ -53,7 +57,7 @@ fn main() -> Result<()> {
     if config.is_none() {
         log::warn!("No Wi-Fi set, enter: set wifi.ssid <name>, set wifi.password, wifi connect");
     }
-    let device = Arc::new(Device::new(storage, wifi, mic, rtsp));
+    let device = Arc::new(Device::new(storage, wifi, mic, live, rtsp));
     // Runs until the variable goes out of scope, which never happens.
     let _web = web::start(&device)
         .inspect_err(|error| log::error!("Web server: cannot start: {error:#}"))

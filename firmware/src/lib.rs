@@ -2,6 +2,7 @@
 
 pub mod console;
 pub mod device;
+pub mod live;
 pub mod microphone;
 pub mod rtsp;
 pub mod storage;

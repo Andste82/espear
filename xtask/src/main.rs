@@ -303,18 +303,11 @@ impl Firmware<'_> {
             }
             thread::sleep(Duration::from_secs(1));
         };
-        let peak = samples.iter().map(|s| s.unsigned_abs()).max().unwrap_or(0);
-        println!("\nreceived {} samples, peak {peak}", samples.len());
         ensure!(
             samples.len() == PACKETS * 480,
             "expected packets of 10 ms at 48 kHz"
         );
-        // -5 dB, see `EMULATOR_TEST`
-        ensure!(
-            (18_200..18_700).contains(&peak),
-            "the tone has the wrong level"
-        );
-        Ok(())
+        check_test_tone("stream", &samples)
     }
 
     fn emulate(
@@ -343,6 +336,20 @@ fn free_addresses() -> io::Result<[SocketAddr; 2]> {
     Ok([sockets[0].local_addr()?, sockets[1].local_addr()?])
 }
 
+fn check_test_tone(source: &str, samples: &[i16]) -> Result<()> {
+    let peak = samples.iter().map(|s| s.unsigned_abs()).max().unwrap_or(0);
+    println!(
+        "\n{source}: received {} samples, peak {peak}",
+        samples.len()
+    );
+    // -5 dB, see `EMULATOR_TEST`
+    ensure!(
+        (18_200..18_700).contains(&peak),
+        "{source}: the tone has the wrong level"
+    );
+    Ok(())
+}
+
 fn check_web_interface(address: SocketAddr) -> Result<()> {
     for (path, expected) in [
         ("/", "Content-Encoding: gzip"),
@@ -362,7 +369,7 @@ fn check_web_interface(address: SocketAddr) -> Result<()> {
         }
         println!("web interface: {path} works");
     }
-    Ok(())
+    check_test_tone("live audio", &listener::listen_live(address, 24_000)?)
 }
 
 /// WAV file in the format of the microphone: 1 kHz with a peak of -20 dB,

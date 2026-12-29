@@ -1,7 +1,7 @@
 //! The running device, shared by console and web server.
 
 use std::{
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     thread,
     time::Duration,
 };
@@ -10,12 +10,13 @@ use anyhow::Result;
 use esp_idf_svc::sys;
 use espear_core::{
     reconnect::State,
-    settings::{Setting, Settings, RTSP_PASSWORD, WEB_PASSWORD},
+    settings::{Setting, Settings, RTSP_PASSWORD, WEB_LIVE, WEB_PASSWORD},
     web::Sessions,
 };
 use rtsp_server::ServerHandle;
 
 use crate::{
+    live::Live,
     microphone::Microphone,
     rtsp, say,
     storage::Storage,
@@ -24,23 +25,32 @@ use crate::{
 
 /// Lets the web server send its answer first.
 const ACTION_DELAY: Duration = Duration::from_millis(500);
+pub const LIVE_OFF: &str = "Listening in the browser is switched off";
 const ACTION_STACK: usize = 4 * 1024;
 
 pub struct Device {
     storage: Mutex<Storage>,
     wifi: Mutex<Wifi>,
     pub mic: Microphone,
+    pub live: Arc<Live>,
     /// `None` if the server could not start
     pub rtsp: Option<ServerHandle>,
     sessions: Mutex<Sessions>,
 }
 
 impl Device {
-    pub fn new(storage: Storage, wifi: Wifi, mic: Microphone, rtsp: Option<ServerHandle>) -> Self {
+    pub fn new(
+        storage: Storage,
+        wifi: Wifi,
+        mic: Microphone,
+        live: Arc<Live>,
+        rtsp: Option<ServerHandle>,
+    ) -> Self {
         Self {
             storage: Mutex::new(storage),
             wifi: Mutex::new(wifi),
             mic,
+            live,
             rtsp,
             sessions: Mutex::default(),
         }
@@ -65,6 +75,10 @@ impl Device {
         }
         if *setting == WEB_PASSWORD {
             self.sessions().clear();
+            self.live.stop("The password was changed");
+        }
+        if *setting == WEB_LIVE && !settings.live() {
+            self.live.stop(LIVE_OFF);
         }
         Ok(())
     }

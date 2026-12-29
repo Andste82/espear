@@ -2,7 +2,7 @@
 
 ESP32 firmware in Rust: a Wi-Fi microphone with an RTSP stream, a UART console and a web interface.
 
-**Status:** milestone 4. The device streams the microphone over RTSP, stays connected to the Wi-Fi and is set up on its console or in the browser. Live audio in the browser is still missing. A separate test setup measures the RAM under load.
+**Status:** milestone 6. The device streams the microphone over RTSP and into the browser, stays connected to the Wi-Fi and is set up on its console or in the browser. A separate test setup measures the RAM under load.
 
 Target chips: ESP32 (classic, also without PSRAM), ESP32-S3, ESP32-C5 and ESP32-C6.
 
@@ -76,4 +76,6 @@ ffplay -rtsp_transport tcp rtsp://192.168.1.50:8554/mic0
 
 Open `http://<address of the device>` in a browser. The page shows level, stream address and status, and changes all settings. `wifi status` on the console shows the address.
 
-Without `web.password`, everybody in the network can change the settings. The login is not encrypted, so use the device in your own network only. Forgotten passwords can be replaced on the console.
+"Listen" plays the microphone and shows spectrum and waterfall, one browser at a time. `set web.live off` switches this off.
+
+Without `web.password`, everybody in the network can listen and change the settings. The login is not encrypted, so use the device in your own network only. Forgotten passwords can be replaced on the console.

@@ -5,11 +5,13 @@ use std::{net::Ipv4Addr, sync::Arc, time::Duration};
 use anyhow::Result;
 use esp_idf_svc::{
     http::{
-        server::{Configuration, EspHttpConnection, EspHttpServer, Request},
+        server::{
+            ws::EspHttpWsConnection, Configuration, EspHttpConnection, EspHttpServer, Request,
+        },
         Method,
     },
     io::Write,
-    sys,
+    sys::{self, EspError},
 };
 use espear_core::{
     settings::{self, WEB_PASSWORD, WEB_PORT, WIFI_SSID},
@@ -20,7 +22,7 @@ use serde_json::{json, Value};
 
 use crate::{
     device::{self, Device},
-    internal_ram,
+    internal_ram, live,
     microphone::Reader,
     BOARD,
 };
@@ -156,7 +158,34 @@ pub fn start(device: &Arc<Device>) -> Result<EspHttpServer<'static>> {
             body(request).map_or_else(|refusal| refusal, |action| run(device, action))
         },
     )?;
+    let target = Arc::clone(device);
+    server.ws_handler("/live", None, move |socket| -> Result<(), EspError> {
+        if socket.is_new() {
+            if let Err(reason) = listen(&target, socket) {
+                live::refuse(socket, reason)?;
+            }
+        } else if !socket.is_closed() {
+            // The page never sends anything.
+            live::close(socket);
+        }
+        Ok(())
+    })?;
     Ok(server)
+}
+
+fn listen(device: &Device, socket: &EspHttpWsConnection) -> Result<(), &'static str> {
+    let header = |name| live::header(socket, name);
+    if !web::is_own_page(header(c"Origin").as_deref(), header(c"Host").as_deref()) {
+        return Err("Not allowed for other pages");
+    }
+    let logged_in = || device.sessions().is_logged_in(header(c"Cookie").as_deref());
+    if has_password(device) && !logged_in() {
+        return Err("Login needed");
+    }
+    if !device.with_settings(|settings| settings.live()) {
+        return Err(device::LIVE_OFF);
+    }
+    device.live.start(socket)
 }
 
 /// Adds a handler that needs a login if a password is set.
@@ -310,6 +339,7 @@ fn status(device: &Device) -> Value {
         },
         "mic": {
             "name": device.mic.name(),
+            "rate": device.live.sample_rate(),
             "average": level.average_db(),
             "peak": level.peak_db(),
             "tooLoud": level.is_too_loud(),

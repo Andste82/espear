@@ -106,6 +106,44 @@ fn next_packet(stream: &mut impl Read) -> Result<Vec<i16>> {
     }
 }
 
+/// Returns the given number of samples of the live audio for browsers.
+pub fn listen_live(address: SocketAddr, count: usize) -> Result<Vec<i16>> {
+    let stream = TcpStream::connect_timeout(&address, TIMEOUT)?;
+    stream.set_read_timeout(Some(TIMEOUT))?;
+    let mut stream = BufReader::new(stream);
+    write!(
+        stream.get_mut(),
+        "GET /live HTTP/1.1\r\nHost: {address}\r\nUpgrade: websocket\r\n\
+         Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n\
+         Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+    )?;
+    let mut answer = String::new();
+    while !answer.ends_with("\r\n\r\n") {
+        ensure!(stream.read_line(&mut answer)? > 0, "connection closed");
+    }
+    ensure!(answer.contains(" 101 "), "no WebSocket: {answer}");
+    let mut samples = Vec::new();
+    while samples.len() < count {
+        samples.extend(next_frame(&mut stream)?);
+    }
+    Ok(samples)
+}
+
+/// Samples of the next WebSocket frame
+fn next_frame(stream: &mut impl Read) -> Result<Vec<i16>> {
+    const BINARY: u8 = 0x82;
+    const LONG: u8 = 126;
+    let mut head = [0; 4];
+    stream.read_exact(&mut head)?;
+    let [BINARY, LONG, high, low] = head else {
+        anyhow::bail!("expected audio, got {head:?}");
+    };
+    let mut audio = vec![0; usize::from(u16::from_be_bytes([high, low]))];
+    stream.read_exact(&mut audio)?;
+    let samples = audio.as_chunks().0.iter();
+    Ok(samples.map(|&sample| i16::from_le_bytes(sample)).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -117,5 +155,12 @@ mod tests {
         data.extend([0x01, 0x02, 0xff, 0xff]);
         assert_eq!(next_packet(&mut &data[..]).unwrap(), [0x0102, -1]);
         assert!(next_packet(&mut &b"RTSP/1.0"[..]).is_err());
+    }
+
+    #[test]
+    fn frames_become_samples() {
+        let frame = b"\x82\x7e\x00\x04\x02\x01\xff\xff";
+        assert_eq!(next_frame(&mut &frame[..]).unwrap(), [0x0102, -1]);
+        assert!(next_frame(&mut &b"\x88\x02\x0f\xa0"[..]).is_err());
     }
 }
