@@ -249,7 +249,7 @@ Each milestone ends with something you can try out.
     - After every interruption it connects again without a restart and never gives up. The delay between attempts doubles from 1 second up to 2 minutes and starts over once the device has an IP address.
     - RTSP and web server keep running meanwhile, listeners simply connect again.
     - Tested on a classic ESP32 on 2026-12-29: online about 5 seconds after a restart, also with a static IP.
-    - Still to test: switch the router off and on. The stream part of this test follows in milestone 4.
+    - Router switched off and on again on 2026-12-29 with ESP32, C5 and C6 at the same time: all three reconnected on their own after about 2.5 minutes without a restart, and RTSP delivered data again afterwards. The delay grew up to 64 seconds, the maximum of 2 minutes was not reached.
 3. **Microphone and distribution:** The INMP441 runs with filters, and `mic level` shows the level.
     - The distribution to RTSP and browser follows with these listeners in milestones 4 and 6.
 4. **RTSP:** VLC and ffmpeg play `/mic0`, also with two listeners at once and with a password. This requires the first version of the RTSP library.
