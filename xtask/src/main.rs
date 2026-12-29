@@ -34,7 +34,7 @@ enum Task {
     Flash {
         #[command(flatten)]
         board: BoardArg,
-        /// Serial port, for example COM5 or /dev/ttyUSB0
+        /// Serial port, for example /dev/ttyUSB0
         #[arg(long)]
         port: Option<String>,
     },

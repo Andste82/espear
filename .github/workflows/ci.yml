@@ -16,14 +16,10 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  host:
-    name: Core and xtask (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+  unit-tests:
+    name: Unit tests
+    runs-on: ubuntu-latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v7
       # rust-toolchain.toml selects the version

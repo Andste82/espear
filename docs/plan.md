@@ -45,11 +45,11 @@ ws   = 5
 data = 6
 ```
 
-One command builds, one flashes. Both should work the same on Windows and Linux:
+One command builds, one flashes. Both run in the dev container, on Windows through WSL 2:
 
 ```text
 cargo xtask build --board my-s3
-cargo xtask flash --board my-s3 --port COM5
+cargo xtask flash --board my-s3 --port /dev/ttyUSB0
 ```
 
 - **What the command does:** It selects the Rust toolchain, target and ESP-IDF settings for the chip. Xtensa chips need their own Rust toolchain, which `espup` installs.
