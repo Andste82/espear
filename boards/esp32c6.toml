@@ -1,7 +1,8 @@
-# ESP32-C6, for example ESP32-C6-DevKitC-1-N8. This chip has no PSRAM support.
+# ESP32-C6 with at least 4 MB of flash, for example ESP32-C6-DevKitC-1-N8.
+# This chip has no PSRAM support.
 # The microphone pins are a suggestion, adjust them to your wiring.
 chip  = "esp32c6"
-flash = "8MB"
+flash = "4MB"
 psram = "none"
 
 [[mic]]
