@@ -8,6 +8,16 @@ Target chips: ESP32 (classic, also without PSRAM), ESP32-S3, ESP32-C5 and ESP32-
 
 See the [project plan](docs/plan.md) for architecture, RAM budget and milestones.
 
+## Installing in the browser
+
+**[andste82.github.io/espear](https://andste82.github.io/espear/)** flashes a board and sets it up, without any tools. It needs Chrome or Edge on a computer.
+
+1. Connect the board by USB. If it has two ports, use the one labelled UART.
+2. Choose model and version, and whether to keep or erase the settings. Click "Flash".
+3. Enter Wi-Fi and passwords. They go to the device by USB only.
+
+The microphone has to be wired as in [this table](#connecting-the-microphone). For other pins, build the firmware yourself.
+
 ## Development container
 
 The [dev container](.devcontainer/Dockerfile) has everything needed for all four chips: ESP-IDF, the Rust toolchains, `espflash` and the emulator `esp-emu`. It needs Docker on Linux, or on Windows through WSL 2.
@@ -35,7 +45,20 @@ cargo test                                       # tests of core and xtask, no c
 Each file in [`boards/`](boards) describes one circuit board. For your own board, copy the profile of the chip, for example to `boards/my-s3.toml`, and build with `--board my-s3`. The microphone pins in the profiles are only suggestions.
 
 - **First build:** It also compiles ESP-IDF and takes several minutes. Each board has its own directory under `target/boards`, so switching between boards stays fast.
-- **Layout:** `core` holds everything that runs without hardware, `firmware` the part for the chips, `web` the page for the browser, `xtask` the commands above.
+- **Layout:** `core` holds everything that runs without hardware, `firmware` the part for the chips, `web` the pages for the browser, `xtask` the commands above.
+
+### The page for flashing
+
+[`web/flasher`](web/flasher) is the page above. To try it with your own build:
+
+```sh
+cargo xtask flasher-image --board esp32          # repeat for more boards
+tools/flasher-site.py target/flasher-site --nightly target/flasher "my build"
+python3 -m http.server --directory target/flasher-site   # then open http://localhost:8000
+```
+
+- **Nightly:** Every push to `main` updates the page, as soon as CI has passed.
+- **Release:** Set `version` in `Cargo.toml`, then push the tag: `git tag v0.1.0 && git push origin v0.1.0`. CI creates the release on GitHub, and the page offers the latest one.
 
 ### Measuring RAM
 

@@ -3,6 +3,8 @@ name: CI
 on:
   push:
     branches: [main]
+    # Versions such as v0.2.0, see job `release`
+    tags: ["v*"]
   pull_request:
 
 permissions:
@@ -60,3 +62,32 @@ jobs:
         run: . /opt/ci-env.sh && cargo xtask clippy --board ${{ matrix.board }}
       - name: Set up in the emulator, restart and play the stream
         run: . /opt/ci-env.sh && cargo xtask emulator-test --board ${{ matrix.board }}
+      - name: Build the files for flashing in the browser
+        run: . /opt/ci-env.sh && cargo xtask flasher-image --board ${{ matrix.board }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: firmware-${{ matrix.board }}
+          path: target/flasher
+          if-no-files-found: error
+
+  release:
+    name: Release
+    if: github.ref_type == 'tag'
+    needs: [unit-tests, firmware]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Compare the tag with the version in Cargo.toml
+        run: grep -qxF "version = \"${TAG#v}\"" Cargo.toml
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: firmware-*
+          path: firmware
+          merge-multiple: true
+      - run: gh release create "$TAG" --verify-tag --generate-notes firmware/*

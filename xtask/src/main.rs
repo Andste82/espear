@@ -17,6 +17,7 @@ use std::{
 use anyhow::{ensure, Context, Result};
 use clap::{Args, Parser, Subcommand};
 use serde::Deserialize;
+use serde_json::json;
 
 use crate::{board::Board, chip::Chip};
 
@@ -61,6 +62,8 @@ enum Task {
     /// the console, restart, and check stream and web interface once the device is online on
     /// its own
     EmulatorTest(BoardArg),
+    /// Build the files for flashing in the browser, see tools/flasher-site.py
+    FlasherImage(BoardArg),
 }
 
 #[derive(Args)]
@@ -108,6 +111,7 @@ fn main() -> Result<()> {
             extra,
         } => load(&board)?.emulate(exit_on.as_deref(), timeout.as_deref(), &extra),
         Task::EmulatorTest(board) => load(&board)?.emulator_test(),
+        Task::FlasherImage(board) => load(&board)?.flasher_image(),
     }
 }
 
@@ -128,6 +132,10 @@ const EMULATOR_TEST: [(&str, &str); 5] = [
 
 /// Usually needs less than 30 seconds.
 const EMULATOR_TEST_TIME: Duration = Duration::from_secs(90);
+
+/// Offsets from `firmware/partitions.csv`
+const SETTINGS_OFFSET: usize = 0x9000;
+const APP_OFFSET: usize = 0x10000;
 
 struct Firmware<'a> {
     root: &'a Path,
@@ -236,8 +244,8 @@ impl Firmware<'_> {
         run(command.arg("--monitor").arg(elf))
     }
 
-    /// Builds, and returns the emulator with the finished image.
-    fn emulator(&self) -> Result<Command> {
+    /// Builds, and returns the path of an image of the whole flash.
+    fn image(&self) -> Result<PathBuf> {
         let elf = self.build_with(EMULATOR_WIFI)?;
         let image = self.target_dir().join("flash.bin");
         run(self
@@ -245,7 +253,49 @@ impl Firmware<'_> {
             .arg("--merge")
             .arg(elf)
             .arg(&image))?;
+        Ok(image)
+    }
 
+    /// Writes the image in two parts and a description to `target/flasher`.
+    /// The settings lie between the parts, so flashing keeps them.
+    fn flasher_image(&self) -> Result<()> {
+        ensure!(!self.ram_check, "the RAM check contains Wi-Fi credentials");
+        let image = fs::read(self.image()?)?;
+        ensure!(image.len() > APP_OFFSET, "the image contains no app");
+        let output = self.root.join("target/flasher");
+        fs::create_dir_all(&output)?;
+
+        let name = &self.board.name;
+        let mut parts = Vec::new();
+        for (part, offset, data) in [
+            ("boot", 0, &image[..SETTINGS_OFFSET]),
+            ("app", APP_OFFSET, &image[APP_OFFSET..]),
+        ] {
+            let file = format!("{name}-{part}.bin");
+            let data = without_empty_end(data);
+            ensure!(!data.is_empty(), "{file} is empty");
+            fs::write(output.join(&file), data)?;
+            println!("{file}: {} KB at {offset:#x}", data.len() / 1024);
+            parts.push(json!({ "file": file, "offset": offset }));
+        }
+        let description = json!({
+            "board": name,
+            "chip": self.board.chip.esptool_name(),
+            "flash_mb": self.board.flash_mb,
+            "psram_mb": self.board.psram_mb,
+            "mics": self.board.mics,
+            "parts": parts,
+        });
+        fs::write(
+            output.join(format!("{name}.json")),
+            serde_json::to_string_pretty(&description)?,
+        )?;
+        Ok(())
+    }
+
+    /// Builds, and returns the emulator with the finished image.
+    fn emulator(&self) -> Result<Command> {
+        let image = self.image()?;
         let mut command = Command::new("esp-emu");
         command
             .args(["--chip", self.board.chip.name()])
@@ -326,6 +376,14 @@ impl Firmware<'_> {
             None => run(&mut command),
         }
     }
+}
+
+/// Cuts off erased flash, in whole sectors.
+fn without_empty_end(data: &[u8]) -> &[u8] {
+    const SECTOR: usize = 4096;
+    let used = data.iter().rposition(|&byte| byte != 0xff);
+    let len = used.map_or(0, |last| (last + 1).next_multiple_of(SECTOR));
+    &data[..len.min(data.len())]
 }
 
 /// Two addresses of this computer that are not in use at the moment
@@ -488,6 +546,28 @@ mod tests {
         let mut copy = Vec::new();
         assert!(copy_and_search(output, &mut copy, "ESPear ready").unwrap());
         assert_eq!(copy, b"boot: ESPear ready\n");
+    }
+
+    #[test]
+    fn empty_end_is_cut_off() {
+        let mut data = vec![0xff; 3 * 4096];
+        assert!(without_empty_end(&data).is_empty());
+        data[4096] = 0;
+        assert_eq!(without_empty_end(&data).len(), 2 * 4096);
+        data[3 * 4096 - 1] = 0;
+        assert_eq!(without_empty_end(&data).len(), 3 * 4096);
+    }
+
+    #[test]
+    fn offsets_match_the_partition_table() {
+        let table = include_str!("../../firmware/partitions.csv");
+        let offset = |name: &str| {
+            let line = table.lines().find(|line| line.starts_with(name)).unwrap();
+            let offset = line.split(',').nth(3).unwrap().trim();
+            usize::from_str_radix(offset.strip_prefix("0x").unwrap(), 16).unwrap()
+        };
+        assert_eq!(offset("nvs,"), SETTINGS_OFFSET);
+        assert_eq!(offset("factory,"), APP_OFFSET);
     }
 
     #[test]
