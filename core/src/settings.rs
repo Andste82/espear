@@ -4,6 +4,7 @@ use std::{collections::BTreeMap, error::Error, fmt, net::Ipv4Addr, str::FromStr}
 
 use crate::{
     audio::MicSettings,
+    board::Chip,
     password,
     rtsp::RtspSettings,
     wifi::{Address, WifiConfig},
@@ -334,21 +335,40 @@ impl Error for InvalidValue {}
 
 /// Current values. Holds only those that differ from the default.
 #[derive(Debug, Default)]
-pub struct Settings(BTreeMap<&'static str, String>);
+pub struct Settings {
+    values: BTreeMap<&'static str, String>,
+    chip: Option<Chip>,
+}
 
 impl Settings {
+    /// With the defaults for this chip
+    pub fn new(chip: Chip) -> Self {
+        Self {
+            chip: Some(chip),
+            ..Self::default()
+        }
+    }
+
+    pub fn default_of(&self, setting: &Setting) -> &'static str {
+        match self.chip {
+            // Its Wi-Fi often pauses for about 0.3 seconds.
+            Some(Chip::Esp32C6) if *setting == AUDIO_BUFFER => "400",
+            _ => setting.default,
+        }
+    }
+
     pub fn get(&self, setting: &Setting) -> &str {
-        self.0
+        self.values
             .get(setting.name)
-            .map_or(setting.default, String::as_str)
+            .map_or(self.default_of(setting), String::as_str)
     }
 
     pub fn set(&mut self, setting: &'static Setting, value: &str) -> Result<(), InvalidValue> {
         setting.check(value)?;
-        if value == setting.default {
-            self.0.remove(setting.name);
+        if value == self.default_of(setting) {
+            self.values.remove(setting.name);
         } else {
-            self.0.insert(setting.name, value.to_owned());
+            self.values.insert(setting.name, value.to_owned());
         }
         Ok(())
     }
@@ -512,6 +532,18 @@ mod tests {
         assert_eq!(settings.display(&WIFI_PASSWORD), "(empty)");
         settings.set(&WIFI_PASSWORD, "topsecret").unwrap();
         assert_eq!(settings.display(&WIFI_PASSWORD), "(hidden)");
+    }
+
+    #[test]
+    fn the_c6_has_a_larger_audio_buffer() {
+        assert_eq!(Settings::new(Chip::Esp32).rtsp().buffer_ms, 200);
+        let mut settings = Settings::new(Chip::Esp32C6);
+        assert_eq!(settings.rtsp().buffer_ms, 400);
+        assert_eq!(AUDIO_BUFFER.check(settings.get(&AUDIO_BUFFER)), Ok(()));
+        settings.set(&AUDIO_BUFFER, "200").unwrap();
+        assert_eq!(settings.rtsp().buffer_ms, 200);
+        settings.set(&AUDIO_BUFFER, "400").unwrap();
+        assert_eq!(settings.rtsp().buffer_ms, 400);
     }
 
     #[test]

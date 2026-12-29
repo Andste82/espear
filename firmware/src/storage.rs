@@ -11,7 +11,7 @@ use espear_core::{
 };
 use rtsp_server::Password;
 
-use crate::{random, rtsp};
+use crate::{random, rtsp, BOARD};
 
 pub struct Storage {
     flash: EspNvs<NvsDefault>,
@@ -22,7 +22,7 @@ impl Storage {
     /// Damaged or no longer valid values fall back to their default.
     pub fn load() -> Result<Self> {
         let flash = EspNvs::new(EspDefaultNvsPartition::take()?, "settings", true)?;
-        let mut settings = Settings::default();
+        let mut settings = Settings::new(BOARD.chip);
         for setting in settings::ALL {
             match read(&flash, setting) {
                 Ok(None) => {}
@@ -57,7 +57,7 @@ impl Storage {
         } else {
             value
         };
-        if value == setting.default {
+        if value == self.settings.default_of(setting) {
             self.flash.remove(setting.name)?;
         } else {
             self.flash.set_str(setting.name, value)?;
