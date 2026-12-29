@@ -88,6 +88,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           pattern: firmware-*
-          path: firmware
+          # Not `firmware`, that is a directory of the repository.
+          path: release-files
           merge-multiple: true
-      - run: gh release create "$TAG" --verify-tag --generate-notes firmware/*
+      - run: gh release create "$TAG" --verify-tag --generate-notes release-files/*
