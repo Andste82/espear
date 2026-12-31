@@ -100,7 +100,7 @@ pub trait MicDriver: Send {
 - **Full resolution:** Filter and amplify first, then reduce to 16 bits. `esp-rtsp-rs` does it the other way round, which loses quiet sounds.
 - **Sample rate:** configurable per microphone, 48 kHz by default. The chip supplies the microphone clock directly, so version 1 needs no resampler. Two microphones on the same I²S unit share the clock and therefore the rate. A new rate takes effect after a restart of the device, which takes about 5 seconds.
 - **Computing load:** C5 and C6 have no floating-point unit. The filters use integer math there.
-- **Filters:** 8th-order Butterworth, 48 dB per octave. A high-pass at 150 Hz takes about 28 dB off a hum at 100 Hz. On the classic ESP32, one filter takes 12 % of one core at 48 kHz, both take 21 %. The single core of C5 and C6 also copes with both, see [the load test](#load-test-on-c5-and-c6).
+- **Filters:** 8th-order Butterworth, 48 dB per octave. A high-pass at 150 Hz takes about 28 dB off a hum at 100 Hz. On the classic ESP32, one filter takes 12 % of one core at 48 kHz, both take 21 %. The single core of C5 and C6 also copes with both, see [the load test](#load-test-on-s3-c5-and-c6).
 - **Noise from the Wi-Fi:** Measured on 2026-12-29 with a classic ESP32 in a quiet room, sending disturbs the microphone. Between 300 and 1000 Hz, the noise is at -73 dB with the Wi-Fi off, at -45 dB while streaming, and at -57 dB while streaming with 5 dBm of sending power. The hum at exactly 100 Hz comes from the audio packets, one every 10 ms. Whether it gets in through the 3.3 V supply or through the air is open. Next test: capacitors at the microphone, 100 nF and 10 to 100 µF.
 
 | Microphone type | ESP32 | S3 | C5 and C6 |
@@ -209,16 +209,18 @@ Static data of the Rust firmware still has to be subtracted. Espressif measured 
 
 **With PSRAM**, the large audio buffers move to external memory. This allows several seconds of buffering, more clients and more microphones. I²S buffers and thread stacks stay in internal RAM.
 
-### Load test on C5 and C6
+### Load test on S3, C5 and C6
 
-Measured on 2026-12-29 on real boards without a microphone, both filters on, 30 seconds each. RAM is the lowest value of the internal RAM.
+Measured on real boards without a microphone, C5 and C6 on 2026-12-29, S3 on 2026-12-31, both filters on, 30 seconds each. RAM is the lowest value of the internal RAM.
 
 | Board | 2 RTSP and 1 browser | 4 RTSP and 1 browser |
 | --- | --- | --- |
+| S3 with PSRAM | nothing lost, 126 KB free | nothing lost, 81 KB free |
 | C5 with PSRAM | nothing lost, 39 KB free | nothing lost, 17 KB free |
 | C5 without PSRAM | nothing lost, 30 KB free | overloaded, 4 KB free, but no restart |
 | C6 | 1 packet lost, 153 KB free | 52 packets lost, 114 KB free |
 
+- **S3:** Over UDP, two listeners in one minute and four in half a minute lost nothing either. The board is close to the access point (-44 dBm), and has 16 MB of flash and 8 MB of octal PSRAM.
 - **C6:** The filters do not cause the lost packets. In three more runs with and three without filters, only runs without filters lost some.
 - **Wi-Fi:** After a restart, the C5 needs about 13 seconds to get online, the C6 about 6. The C5 probably takes longer because it searches 2.4 and 5 GHz.
 
@@ -268,7 +270,7 @@ Each milestone ends with something you can try out.
 7. **Several microphones and PSRAM:** Two INMP441 as a pair, longer buffers with PSRAM.
     - Not needed at the moment, and there is no hardware to test it. Board files, drivers and stream paths already allow for several microphones.
 8. **Acceptance:** Wi-Fi, sound and RAM on real hardware with all four chips.
-    - ESP32 done. C5 and C6: Wi-Fi, RAM and the test tone done, sound with a microphone is missing. S3 is missing completely.
+    - ESP32 done. S3, C5 and C6: Wi-Fi, RAM and the test tone done, sound with a microphone is missing.
 
 **Deliberately later:** updates over Wi-Fi, HTTPS, TDM and PDM microphones, a resampler for several rates from one microphone, setup through the device's own Wi-Fi hotspot, LED control.
 
