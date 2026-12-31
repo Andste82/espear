@@ -8,7 +8,6 @@ const terminal = new Terminal($("#terminal"));
 const USB_OF_THE_CHIP = { vendor: 0x303a, product: 0x1001 };
 const FLASH_BAUD = 460800;
 const WIFI_TIMEOUT = 45_000;
-const REMARKS = { esp32s3: "Not tested on real hardware yet." };
 
 let firmware = {};
 /** Connected console, `null` without one */
@@ -39,8 +38,7 @@ function showBoards() {
 }
 
 function showBoard() {
-  const { mics, board: name } = board();
-  $("#remark").textContent = REMARKS[name] ?? "";
+  const { mics } = board();
   const wires = (mic) => [
     ["SCK (bit clock)", `GPIO ${mic.bclk}`],
     ["WS (word select)", `GPIO ${mic.ws}`],

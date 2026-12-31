@@ -4,7 +4,7 @@ ESP32 firmware in Rust: a Wi-Fi microphone with an RTSP stream, a UART console a
 
 **Status:** milestone 6. The device streams the microphone over RTSP and into the browser, stays connected to the Wi-Fi and is set up on its console or in the browser. A separate test setup measures the RAM under load.
 
-Target chips: ESP32 (classic, also without PSRAM), ESP32-S3, ESP32-C5 and ESP32-C6.
+Target chips: ESP32 (classic, also without PSRAM), ESP32-S3, ESP32-C5 and ESP32-C6. All four are tested on real boards, so far with a microphone only on the ESP32 and with the test tone on the others.
 
 See the [project plan](docs/plan.md) for architecture, RAM budget and milestones.
 
